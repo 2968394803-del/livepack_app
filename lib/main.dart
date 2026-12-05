@@ -96,13 +96,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _pickDefaultExportDirectory() async {
-    final selectedDir = await FilePicker.getDirectoryPath(
-      dialogTitle: '选择实况文件的默认导出文件夹',
+    final selectedDir = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: '选择默认导出文件夹',
     );
     if (selectedDir != null) {
       setState(() {
         _customOutputDir = selectedDir;
-        _statusText = '默认导出目录已设置为：$selectedDir';
+        _statusText = '默认目录已设为：$selectedDir';
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -198,13 +198,13 @@ class _HomePageState extends State<HomePage> {
         videoFile = picked.motionMp4;
       } else {
         final imgResult = await FilePicker.pickFiles(
-          dialogTitle: '第 1 步：选择一张静态封面图（JPG/PNG）',
+          dialogTitle: '选择封面图',
           type: FileType.image,
         );
         if (imgResult.isEmpty || imgResult.first.path == null) return;
 
         final vidResult = await FilePicker.pickFiles(
-          dialogTitle: '第 2 步：选择一段短视频（MP4/MOV）',
+          dialogTitle: '选择短视频',
           type: FileType.video,
         );
         if (vidResult.isEmpty || vidResult.first.path == null) return;
@@ -337,7 +337,7 @@ class _HomePageState extends State<HomePage> {
 
     setState(() {
       _isLoading = true;
-      _statusText = '正在生成 AnyLive 网页实况 (.html)...';
+      _statusText = '正在生成网页实况 (.html)...';
     });
 
     try {
@@ -348,7 +348,7 @@ class _HomePageState extends State<HomePage> {
         bytes: htmlBytes,
       );
       setState(() {
-        _statusText = savedPath == null ? '已取消导出网页' : '网页实况已导出：$savedPath';
+        _statusText = savedPath == null ? '已取消导出网页' : '网页已导出：$savedPath';
       });
     } catch (e) {
       setState(() => _statusText = '导出失败：$e');
@@ -395,62 +395,61 @@ class _HomePageState extends State<HomePage> {
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
                 color: Colors.amber.shade700,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(6),
               ),
-              child: const Icon(Icons.motion_photos_on, size: 20, color: Colors.black),
+              child: const Icon(Icons.motion_photos_on, size: 18, color: Colors.black),
             ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'AnyLive',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-                ),
-                if (_receiverIp != null)
-                  Text(
-                    '无线快传监听中 · $_receiverIp',
-                    style: const TextStyle(fontSize: 10, color: Colors.greenAccent),
-                  ),
-              ],
+            const SizedBox(width: 8),
+            const Text(
+              'AnyLive',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, letterSpacing: 0.5),
             ),
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: _customOutputDir == null
-                ? '设置默认导出目录'
-                : '当前默认目录：$_customOutputDir',
-            onPressed: _pickDefaultExportDirectory,
-            icon: Icon(
-              Icons.folder_special_outlined,
-              color: _customOutputDir == null ? Colors.white70 : Colors.amber,
-            ),
-          ),
-          const SizedBox(width: 4),
+          // 核心：只留一个漂亮的“导入实况”主按钮
           FilledButton.tonalIcon(
             onPressed: _isLoading ? null : _createLivePack,
-            icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-            label: Text(Platform.isIOS ? '导入实况' : '制作实况'),
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+            label: Text(Platform.isIOS ? '导入实况' : '制作'),
             style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             ),
           ),
-          const SizedBox(width: 8),
-          FilledButton.icon(
-            onPressed: _isLoading ? null : _openLivePack,
-            icon: const Icon(Icons.folder_open_outlined, size: 18),
-            label: const Text('打开文件'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.amber.shade700,
-              foregroundColor: Colors.black,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            ),
+          // 次要功能收纳进右上角“...”菜单里，绝不挤压！
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert, color: Colors.white70),
+            onSelected: (val) {
+              if (val == 'open') _openLivePack();
+              if (val == 'folder') _pickDefaultExportDirectory();
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'open',
+                child: Row(
+                  children: [
+                    Icon(Icons.folder_open_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('打开实况文件'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'folder',
+                child: Row(
+                  children: [
+                    const Icon(Icons.folder_special_outlined, size: 18),
+                    const SizedBox(width: 10),
+                    Text(_customOutputDir == null ? '设置默认导出目录' : '更改导出目录'),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 4),
         ],
       ),
       body: Stack(
@@ -484,7 +483,7 @@ class _HomePageState extends State<HomePage> {
                             const SizedBox(height: 8),
                             Text(
                               _customOutputDir == null
-                                  ? '点击右上角 📁 可设置默认导出目录'
+                                  ? '点击右上角 ⋮ 可设置默认导出目录'
                                   : '当前导出至：$_customOutputDir',
                               style: const TextStyle(fontSize: 13, color: Colors.white38),
                             ),
