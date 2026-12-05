@@ -389,6 +389,7 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
+        toolbarHeight: 70, // 增加顶部安全高度，完美避开刘海/灵动岛
         backgroundColor: Colors.black.withValues(alpha: 0.65),
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -410,16 +411,18 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
-          // 核心：只留一个漂亮的“导入实况”主按钮
-          FilledButton.tonalIcon(
+          // 手机端只留一个最核心的“导入/制作”按钮
+          FilledButton.icon(
             onPressed: _isLoading ? null : _createLivePack,
-            icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+            icon: const Icon(Icons.add_photo_alternate, size: 16),
             label: Text(Platform.isIOS ? '导入实况' : '制作'),
             style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              backgroundColor: Colors.amber.shade700,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             ),
           ),
-          // 次要功能收纳进右上角“...”菜单里，绝不挤压！
+          // 次要功能收纳进“...”菜单，干净不拥挤
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, color: Colors.white70),
             onSelected: (val) {
@@ -427,16 +430,17 @@ class _HomePageState extends State<HomePage> {
               if (val == 'folder') _pickDefaultExportDirectory();
             },
             itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'open',
-                child: Row(
-                  children: [
-                    Icon(Icons.folder_open_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('打开实况文件'),
-                  ],
+              if (!Platform.isIOS)
+                const PopupMenuItem(
+                  value: 'open',
+                  child: Row(
+                    children: [
+                      Icon(Icons.folder_open_outlined, size: 18),
+                      SizedBox(width: 10),
+                      Text('打开实况文件'),
+                    ],
+                  ),
                 ),
-              ),
               PopupMenuItem(
                 value: 'folder',
                 child: Row(
