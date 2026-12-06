@@ -21,13 +21,28 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build unsigned iOS app
-        run: flutter build ios --release --codesign-identity -
+      - name: Prepare iOS config & Pods
+        run: |
+          flutter build ios --config-only --release --no-codesign
+          if [ -f ios/Podfile ]; then (cd ios && pod install --repo-update); fi
+
+      - name: Build unsigned iOS archive
+        run: |
+          xcodebuild \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/ios/Runner.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
 
       - name: Package .ipa
         run: |
           mkdir -p build/ios/ipa/Payload
-          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cp -r build/ios/Runner.xcarchive/Products/Applications/Runner.app build/ios/ipa/Payload/
           cd build/ios/ipa
           zip -r -y AnyLive.ipa Payload
 
