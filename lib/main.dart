@@ -15,29 +15,61 @@ void main(List<String> args) {
   runApp(AnyLiveApp(initialFilePath: initialPath));
 }
 
-class AnyLiveApp extends StatelessWidget {
+class AnyLiveApp extends StatefulWidget {
   final String? initialFilePath;
   const AnyLiveApp({super.key, this.initialFilePath});
+
+  @override
+  State<AnyLiveApp> createState() => _AnyLiveAppState();
+}
+
+class _AnyLiveAppState extends State<AnyLiveApp> {
+  bool _isDarkMode = true; // 默认炫酷黑金暗黑风
+
+  void _toggleTheme() {
+    setState(() {
+      _isDarkMode = !_isDarkMode;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'AnyLive',
       debugShowCheckedModeBanner: false,
+      themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
       theme: ThemeData(
+        brightness: Brightness.light,
+        scaffoldBackgroundColor: const Color(0xFFF8FBFB),
+        colorSchemeSeed: const Color(0xFF235347),
+        useMaterial3: true,
+      ),
+      darkTheme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: const Color(0xFF121214),
         colorSchemeSeed: Colors.amber,
         useMaterial3: true,
       ),
-      home: HomePage(initialFilePath: initialFilePath),
+      home: HomePage(
+        initialFilePath: widget.initialFilePath,
+        isDarkMode: _isDarkMode,
+        onToggleTheme: _toggleTheme,
+      ),
     );
   }
 }
 
 class HomePage extends StatefulWidget {
   final String? initialFilePath;
-  const HomePage({super.key, this.initialFilePath});
+  final bool isDarkMode;
+  final VoidCallback onToggleTheme;
+
+  const HomePage({
+    super.key,
+    this.initialFilePath,
+    required this.isDarkMode,
+    required this.onToggleTheme,
+  });
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -45,10 +77,17 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   UnpackedLivePhoto? _currentPhoto;
-  String _statusText = '准备就绪 · 支持实况播放与全设备互传';
+  String _statusText = '离线 · 等待操作';
   bool _isLoading = false;
   String? _receiverIp;
   String? _customOutputDir;
+  String _deviceName = Platform.isWindows ? 'Windows 电脑' : (Platform.isIOS ? 'iPhone 手机' : '跨设备终端');
+  
+  // 侧边栏选中的导航索引: 0: 导入/制作, 1: 打开文件, 2: 历史记录, 3: 偏好设置
+  int _currentNavIndex = 0;
+  
+  // 历史记录列表
+  final List<Map<String, String>> _historyList = [];
 
   @override
   void initState() {
@@ -73,20 +112,21 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _startComputerReceiver() async {
     final ip = await LanTransferService.startReceiver(
-      deviceName: Platform.isWindows ? 'Windows 电脑' : 'Mac 电脑',
+      deviceName: _deviceName,
       onFileReceived: (fileName, bytes) async {
         setState(() {
           _isLoading = true;
-          _statusText = '收到来自手机的实况：$fileName';
+          _statusText = '收到实况：$fileName';
         });
         try {
           final unpacked = await LivePackService.unpackBytes(bytes);
+          _addToHistory(fileName, unpacked.coverImage.path);
           setState(() {
             _currentPhoto = unpacked;
-            _statusText = '已成功接收并显示：$fileName';
+            _statusText = '已接收并显示：$fileName';
           });
         } catch (e) {
-          setState(() => _statusText = '解析接收文件失败：$e');
+          setState(() => _statusText = '解析失败：$e');
         } finally {
           setState(() => _isLoading = false);
         }
@@ -95,9 +135,15 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() => _receiverIp = ip);
   }
 
+  void _addToHistory(String name, String path) {
+    if (!_historyList.any((item) => item['path'] == path)) {
+      _historyList.insert(0, {'name': name, 'path': path});
+    }
+  }
+
   Future<void> _pickDefaultExportDirectory() async {
     final selectedDir = await FilePicker.getDirectoryPath(
-      dialogTitle: '选择默认导出文件夹',
+      dialogTitle: '选择实况文件的默认导出文件夹',
     );
     if (selectedDir != null) {
       setState(() {
@@ -114,6 +160,35 @@ class _HomePageState extends State<HomePage> {
         );
       }
     }
+  }
+
+  Future<void> _editDeviceName() async {
+    final controller = TextEditingController(text: _deviceName);
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('自定义设备名称'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(hintText: '请输入新的设备名称'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            onPressed: () {
+              if (controller.text.trim().isNotEmpty) {
+                setState(() => _deviceName = controller.text.trim());
+                if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+                  _startComputerReceiver();
+                }
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<String?> _resolveSavePath({
@@ -155,10 +230,11 @@ class _HomePageState extends State<HomePage> {
   Future<void> _loadLivePackFile(File file) async {
     setState(() {
       _isLoading = true;
-      _statusText = '正在解包实况文件...';
+      _statusText = '正在解包...';
     });
     try {
       final unpacked = await LivePackService.unpack(file);
+      _addToHistory(file.uri.pathSegments.last, file.path);
       setState(() {
         _currentPhoto = unpacked;
         _statusText = '已加载：${file.uri.pathSegments.last}';
@@ -187,7 +263,7 @@ class _HomePageState extends State<HomePage> {
       if (Platform.isIOS) {
         setState(() {
           _isLoading = true;
-          _statusText = '正在从相册提取并转码实况照片...';
+          _statusText = '正在提取相册实况...';
         });
         final picked = await IosLivePhotoService.pickAndConvertLivePhoto();
         if (picked == null) {
@@ -214,7 +290,7 @@ class _HomePageState extends State<HomePage> {
 
         setState(() {
           _isLoading = true;
-          _statusText = '正在打包实况...';
+          _statusText = '正在打包...';
         });
       }
 
@@ -223,8 +299,9 @@ class _HomePageState extends State<HomePage> {
         motionVideo: videoFile,
       );
 
+      final fileName = 'anylive_${DateTime.now().millisecondsSinceEpoch}.livepack';
       final savePath = await _resolveSavePath(
-        defaultFileName: 'anylive_${DateTime.now().millisecondsSinceEpoch}.livepack',
+        defaultFileName: fileName,
         ext: '.livepack',
         bytes: zipBytes,
       );
@@ -234,10 +311,11 @@ class _HomePageState extends State<HomePage> {
         return;
       }
 
+      _addToHistory(fileName, savePath);
       final unpacked = await LivePackService.unpackBytes(zipBytes);
       setState(() {
         _currentPhoto = unpacked;
-        _statusText = '保存成功！位置：$savePath';
+        _statusText = '保存成功！';
       });
     } catch (e) {
       setState(() => _statusText = '制作失败：$e');
@@ -252,7 +330,7 @@ class _HomePageState extends State<HomePage> {
 
     setState(() {
       _isLoading = true;
-      _statusText = '正在雷达搜索同一 Wi-Fi 下的设备...';
+      _statusText = '正在雷达搜索设备...';
     });
 
     final devices = await LanTransferService.discoverDevices();
@@ -264,8 +342,8 @@ class _HomePageState extends State<HomePage> {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('未发现电脑设备'),
-          content: const Text('请确认：\n1. 电脑与手机连接在同一个 Wi-Fi 网络下；\n2. 电脑端的 AnyLive 软件正处于打开状态。'),
+          title: const Text('未发现局域网设备'),
+          content: const Text('请确认：\n1. 手机与电脑连在同一个 Wi-Fi 下；\n2. 对方设备的 AnyLive 正在打开。'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('好的')),
           ],
@@ -276,7 +354,7 @@ class _HomePageState extends State<HomePage> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1E1E24),
+      backgroundColor: widget.isDarkMode ? const Color(0xFF1E1E24) : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -287,7 +365,7 @@ class _HomePageState extends State<HomePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '选择投送的目标设备',
+              '选择投送目标',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 16),
@@ -295,15 +373,14 @@ class _HomePageState extends State<HomePage> {
               (device) => ListTile(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 tileColor: Colors.white.withValues(alpha: 0.05),
-                leading: const Icon(Icons.laptop_chromebook, color: Colors.amber, size: 32),
+                leading: const Icon(Icons.laptop, color: Colors.amber, size: 32),
                 title: Text(device.name, style: const TextStyle(fontWeight: FontWeight.bold)),
                 subtitle: Text('${device.ip}:${device.port}', style: const TextStyle(color: Colors.white54)),
-                trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.white30),
                 onTap: () async {
                   Navigator.pop(ctx);
                   setState(() {
                     _isLoading = true;
-                    _statusText = '正在全速投送到 ${device.name}...';
+                    _statusText = '正在投送...';
                   });
 
                   final zipBytes = await LivePackService.packToBytes(
@@ -318,9 +395,7 @@ class _HomePageState extends State<HomePage> {
 
                   setState(() {
                     _isLoading = false;
-                    _statusText = success
-                        ? '✅ 投送成功！对方已接收并自动播放实况'
-                        : '❌ 投送失败，请检查防火墙或网络设置';
+                    _statusText = success ? '✅ 投送成功！' : '❌ 投送失败';
                   });
                 },
               ),
@@ -334,22 +409,18 @@ class _HomePageState extends State<HomePage> {
   Future<void> _exportHtml() async {
     final photo = _currentPhoto;
     if (photo == null) return;
-
     setState(() {
       _isLoading = true;
-      _statusText = '正在生成网页实况 (.html)...';
+      _statusText = '正在生成网页实况...';
     });
-
     try {
       final htmlBytes = await HtmlExportService.buildHtmlBytes(photo);
-      final savedPath = await _resolveSavePath(
-        defaultFileName: 'anylive_share_${DateTime.now().millisecondsSinceEpoch}.html',
+      await _resolveSavePath(
+        defaultFileName: 'anylive_${DateTime.now().millisecondsSinceEpoch}.html',
         ext: '.html',
         bytes: htmlBytes,
       );
-      setState(() {
-        _statusText = savedPath == null ? '已取消导出网页' : '网页已导出：$savedPath';
-      });
+      setState(() => _statusText = '网页实况导出成功！');
     } catch (e) {
       setState(() => _statusText = '导出失败：$e');
     } finally {
@@ -360,170 +431,375 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final hasPhoto = _currentPhoto != null;
+    final isDark = widget.isDarkMode;
+
     return Scaffold(
-      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        toolbarHeight: 70,
-        backgroundColor: Colors.black.withValues(alpha: 0.65),
+        backgroundColor: Colors.transparent,
         elevation: 0,
-        scrolledUnderElevation: 0,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: Colors.amber.shade700,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: const Icon(Icons.motion_photos_on, size: 18, color: Colors.black),
-            ),
-            const SizedBox(width: 8),
-            const Text(
-              'AnyLive',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-            ),
-          ],
+        title: const Text(
+          'AnyLive',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.amber),
         ),
-        actions: [
-          FilledButton.icon(
-            onPressed: _isLoading ? null : _createLivePack,
-            icon: const Icon(Icons.add_photo_alternate, size: 16),
-            label: Text(Platform.isIOS ? '导入实况' : '制作'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.amber.shade700,
-              foregroundColor: Colors.black,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      ),
+      body: Row(
+        children: [
+          // 左侧：4 大核心选项卡边栏
+          Container(
+            width: 280,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF18181C) : Colors.white,
+              border: Border(
+                right: BorderSide(
+                  color: isDark ? Colors.white12 : const Color(0xFFE0E8E6),
+                ),
+              ),
             ),
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: Colors.white70),
-            onSelected: (val) {
-              if (val == 'open') _openLivePack();
-              if (val == 'folder') _pickDefaultExportDirectory();
-            },
-            itemBuilder: (context) => [
-              if (!Platform.isIOS)
-                const PopupMenuItem(
-                  value: 'open',
-                  child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '功能菜单',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.grey),
+                ),
+                const SizedBox(height: 12),
+                // 选项 1：导入实况
+                _buildNavItem(
+                  icon: Icons.add_photo_alternate,
+                  title: Platform.isIOS ? '导入实况照片' : '制作/导入实况',
+                  isSelected: _currentNavIndex == 0,
+                  onTap: () {
+                    setState(() => _currentNavIndex = 0);
+                    _createLivePack();
+                  },
+                  isDark: isDark,
+                ),
+                const SizedBox(height: 8),
+                // 选项 2：打开文件
+                if (!Platform.isIOS)
+                  _buildNavItem(
+                    icon: Icons.folder_open,
+                    title: '打开文件',
+                    isSelected: _currentNavIndex == 1,
+                    onTap: () {
+                      setState(() => _currentNavIndex = 1);
+                      _openLivePack();
+                    },
+                    isDark: isDark,
+                  ),
+                const SizedBox(height: 8),
+                // 选项 3：历史记录
+                _buildNavItem(
+                  icon: Icons.history,
+                  title: '历史记录 (${_historyList.length})',
+                  isSelected: _currentNavIndex == 2,
+                  onTap: () => setState(() => _currentNavIndex = 2),
+                  isDark: isDark,
+                ),
+                const SizedBox(height: 8),
+                // 选项 4：偏好设置
+                _buildNavItem(
+                  icon: Icons.settings_outlined,
+                  title: '偏好设置',
+                  isSelected: _currentNavIndex == 3,
+                  onTap: () => setState(() => _currentNavIndex = 3),
+                  isDark: isDark,
+                ),
+                const Spacer(),
+                // 在线监听状态卡片
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF23232A) : const Color(0xFFF3F7F6),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.folder_open_outlined, size: 18),
-                      SizedBox(width: 10),
-                      Text('打开实况文件'),
+                      Row(
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _receiverIp != null ? Colors.green : Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            _receiverIp != null ? '在线监听中' : '离线',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? Colors.white : Colors.black87,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '设备名：$_deviceName',
+                        style: const TextStyle(fontSize: 12, color: Colors.amber),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _statusText,
+                        style: TextStyle(fontSize: 11, color: isDark ? Colors.white60 : Colors.black54),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ],
                   ),
                 ),
-              PopupMenuItem(
-                value: 'folder',
-                child: Row(
+              ],
+            ),
+          ),
+
+          // 右侧：根据导航索引动态展示主页、历史记录或偏好设置视图
+          Expanded(
+            child: Container(
+              color: isDark ? const Color(0xFF121214) : const Color(0xFFF8FBFB),
+              child: _currentNavIndex == 2
+                  ? _buildHistoryView(isDark)
+                  : (_currentNavIndex == 3 ? _buildSettingsView(isDark) : _buildHomeView(hasPhoto, isDark)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 右侧：历史记录视图
+  Widget _buildHistoryView(bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.all(36),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('历史记录', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 20),
+          Expanded(
+            child: _historyList.isEmpty
+                ? const Center(child: Text('暂无历史记录，快去制作或导入实况吧！', style: TextStyle(color: Colors.grey)))
+                : ListView.builder(
+                    itemCount: _historyList.length,
+                    itemBuilder: (context, index) {
+                      final item = _historyList[index];
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1E1E24) : Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: ListTile(
+                          leading: const Icon(Icons.motion_photos_on, color: Colors.amber, size: 32),
+                          title: Text(item['name']!, style: const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text(item['path']!, style: const TextStyle(fontSize: 11, color: Colors.grey), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
+                          onTap: () async {
+                            final file = File(item['path']!);
+                            if (file.existsSync()) {
+                              await _loadLivePackFile(file);
+                              setState(() => _currentNavIndex = 0); // 切回主页预览
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('文件已被移动或删除')));
+                            }
+                          },
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 右侧：偏好设置视图
+  Widget _buildSettingsView(bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.all(36),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('偏好设置', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 24),
+          _buildSettingTile(
+            icon: Icons.folder_special,
+            title: '更改文件保存位置',
+            subtitle: _customOutputDir ?? '当前：未设置（默认弹出另存为窗口）',
+            onTap: _pickDefaultExportDirectory,
+            isDark: isDark,
+          ),
+          const SizedBox(height: 16),
+          _buildSettingTile(
+            icon: Icons.palette_outlined,
+            title: '更换主题风格',
+            subtitle: widget.isDarkMode ? '当前：炫酷黑金暗黑风' : '当前：清爽极简浅色风',
+            onTap: widget.onToggleTheme,
+            isDark: isDark,
+          ),
+          const SizedBox(height: 16),
+          _buildSettingTile(
+            icon: Icons.devices_other,
+            title: '自定义设备名称',
+            subtitle: '当前名称：$_deviceName',
+            onTap: _editDeviceName,
+            isDark: isDark,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSettingTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    required bool isDark,
+  }) {
+    return Material(
+      color: isDark ? const Color(0xFF1E1E24) : Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: Colors.amber, size: 28),
+              ),
+              const SizedBox(width: 20),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.folder_special_outlined, size: 18),
-                    const SizedBox(width: 10),
-                    Text(_customOutputDir == null ? '设置默认导出目录' : '更改导出目录'),
+                    Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Text(subtitle, style: const TextStyle(fontSize: 13, color: Colors.grey)),
                   ],
+                ),
+              ),
+              const Icon(Icons.arrow_forward_ios, size: 16, color: Colors.grey),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 右侧：主页实况与投送视图
+  Widget _buildHomeView(bool hasPhoto, bool isDark) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator(color: Colors.amber))
+              : !hasPhoto
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(32),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.amber.withValues(alpha: 0.08),
+                            ),
+                            child: const Icon(
+                              Icons.motion_photos_on,
+                              size: 80,
+                              color: Colors.amber,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          Text(
+                            'AnyLive 跨设备实况相册',
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? Colors.white : const Color(0xFF235347),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            '在左侧点击「导入实况」或「打开文件」，开始精彩体验',
+                            style: TextStyle(fontSize: 13, color: Colors.grey),
+                          ),
+                        ],
+                      ),
+                    )
+                  : LivePhotoViewer(photo: _currentPhoto!),
+        ),
+        if (hasPhoto)
+          Positioned(
+            top: 20,
+            right: 20,
+            child: Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: _isLoading ? null : _sendToDevice,
+                  icon: const Icon(Icons.radar, size: 16),
+                  label: const Text('雷达投送'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.amber,
+                    foregroundColor: Colors.black,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: _isLoading ? null : _exportHtml,
+                  icon: const Icon(Icons.language, size: 16),
+                  label: const Text('导出网页'),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildNavItem({
+    required IconData icon,
+    required String title,
+    required bool isSelected,
+    required VoidCallback onTap,
+    required bool isDark,
+  }) {
+    return Material(
+      color: isSelected ? Colors.amber.withValues(alpha: 0.15) : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Icon(icon, color: isSelected ? Colors.amber : (isDark ? Colors.white70 : Colors.black87), size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                    color: isSelected ? Colors.amber : (isDark ? Colors.white : Colors.black87),
+                    fontSize: 14,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Colors.amber))
-                : !hasPhoto
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(28),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.amber.withValues(alpha: 0.08),
-                                border: Border.all(color: Colors.amber.withValues(alpha: 0.2)),
-                              ),
-                              child: const Icon(
-                                Icons.motion_photos_on_outlined,
-                                size: 84,
-                                color: Colors.amber,
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                            const Text(
-                              '把实况照片带到任何设备',
-                              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _customOutputDir == null
-                                  ? '点击右上角 ⋮ 可设置默认导出目录'
-                                  : '当前导出至：$_customOutputDir',
-                              style: const TextStyle(fontSize: 13, color: Colors.white38),
-                            ),
-                          ],
-                        ),
-                      )
-                    : LivePhotoViewer(photo: _currentPhoto!),
-          ),
-          // 底部控制栏精简：只留雷达投送 + 网页分享按钮
-          Positioned(
-            left: 20,
-            right: 20,
-            bottom: 20,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E1E24).withValues(alpha: 0.88),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.5),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _statusText,
-                      style: const TextStyle(fontSize: 12, color: Colors.white70),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (hasPhoto) ...[
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: _isLoading ? null : _sendToDevice,
-                      icon: const Icon(Icons.radar_outlined, size: 16),
-                      label: const Text('雷达投送'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.amber.shade700,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
-                      onPressed: _isLoading ? null : _exportHtml,
-                      icon: const Icon(Icons.language_outlined, size: 16),
-                      label: const Text('导出网页'),
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
