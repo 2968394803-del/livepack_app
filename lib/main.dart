@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
 import 'models/livepack_model.dart';
 import 'services/html_export_service.dart';
 import 'services/ios_live_photo_service.dart';
@@ -153,8 +155,9 @@ class _HomePageState extends State<HomePage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('已设置默认保存位置：$selectedDir'),
-            backgroundColor:
-                widget.isDarkMode ? Colors.amber.shade800 : const Color(0xFF235347),
+            backgroundColor: widget.isDarkMode
+                ? Colors.amber.shade800
+                : const Color(0xFF235347),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -173,12 +176,17 @@ class _HomePageState extends State<HomePage> {
           decoration: const InputDecoration(hintText: '请输入新的设备名称'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
           FilledButton(
             onPressed: () {
               if (controller.text.trim().isNotEmpty) {
                 setState(() => _deviceName = controller.text.trim());
-                if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+                if (Platform.isWindows ||
+                    Platform.isMacOS ||
+                    Platform.isLinux) {
                   _startComputerReceiver();
                 }
               }
@@ -200,8 +208,9 @@ class _HomePageState extends State<HomePage> {
       final safeName = defaultFileName.toLowerCase().endsWith(ext)
           ? defaultFileName
           : '$defaultFileName$ext';
-      final file =
-          File('${_customOutputDir!}${Platform.pathSeparator}$safeName');
+      final file = File(
+        '${_customOutputDir!}${Platform.pathSeparator}$safeName',
+      );
       await file.writeAsBytes(bytes);
       return file.path;
     }
@@ -213,8 +222,9 @@ class _HomePageState extends State<HomePage> {
     );
     if (saveUri == null) return null;
 
-    String displayPath =
-        saveUri.isScheme('file') ? saveUri.toFilePath() : saveUri.toString();
+    String displayPath = saveUri.isScheme('file')
+        ? saveUri.toFilePath()
+        : saveUri.toString();
 
     if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
       if (!displayPath.toLowerCase().endsWith(ext)) {
@@ -363,8 +373,9 @@ class _HomePageState extends State<HomePage> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor:
-          widget.isDarkMode ? const Color(0xFF1E1E24) : Colors.white,
+      backgroundColor: widget.isDarkMode
+          ? const Color(0xFF1E1E24)
+          : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -440,7 +451,8 @@ class _HomePageState extends State<HomePage> {
     try {
       final htmlBytes = await HtmlExportService.buildHtmlBytes(photo);
       final saved = await _resolveSavePath(
-        defaultFileName: 'anylive_${DateTime.now().millisecondsSinceEpoch}.html',
+        defaultFileName:
+            'anylive_${DateTime.now().millisecondsSinceEpoch}.html',
         ext: '.html',
         bytes: htmlBytes,
       );
@@ -514,7 +526,8 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildMobileBody(bool hasPhoto, bool isDark) {
     if (_currentNavIndex == 2) return _buildHistoryView(isDark, isMobile: true);
-    if (_currentNavIndex == 3) return _buildSettingsView(isDark, isMobile: true);
+    if (_currentNavIndex == 3)
+      return _buildSettingsView(isDark, isMobile: true);
     return Padding(
       padding: const EdgeInsets.only(bottom: 92),
       child: _buildHomeView(hasPhoto, isDark),
@@ -607,8 +620,9 @@ class _HomePageState extends State<HomePage> {
                           height: 10,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color:
-                                _receiverIp != null ? Colors.green : Colors.grey,
+                            color: _receiverIp != null
+                                ? Colors.green
+                                : Colors.grey,
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -649,8 +663,8 @@ class _HomePageState extends State<HomePage> {
             child: _currentNavIndex == 2
                 ? _buildHistoryView(isDark)
                 : (_currentNavIndex == 3
-                    ? _buildSettingsView(isDark)
-                    : _buildHomeView(hasPhoto, isDark)),
+                      ? _buildSettingsView(isDark)
+                      : _buildHomeView(hasPhoto, isDark)),
           ),
         ),
       ],
@@ -696,8 +710,9 @@ class _HomePageState extends State<HomePage> {
                       return Container(
                         margin: const EdgeInsets.only(bottom: 12),
                         decoration: BoxDecoration(
-                          color:
-                              isDark ? const Color(0xFF1E1E24) : Colors.white,
+                          color: isDark
+                              ? const Color(0xFF1E1E24)
+                              : Colors.white,
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
                             color: isDark
@@ -873,65 +888,64 @@ class _HomePageState extends State<HomePage> {
           child: _isLoading
               ? Center(child: CircularProgressIndicator(color: accentColor))
               : !hasPhoto
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(28),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: accentColor.withValues(alpha: 0.1),
-                              ),
-                              child: Icon(
-                                Icons.motion_photos_on,
-                                size: 76,
-                                color: accentColor,
-                              ),
-                            ),
-                            const SizedBox(height: 20),
-                            Text(
-                              'AnyLive 跨设备实况相册',
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: titleColor,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _statusText,
-                              style: TextStyle(fontSize: 13, color: subColor),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 24),
-                            FilledButton.icon(
-                              onPressed: _isLoading ? null : _createLivePack,
-                              icon: const Icon(Icons.add_photo_alternate),
-                              label: Text(
-                                Platform.isIOS ? '从相册导入实况' : '制作实况文件',
-                              ),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: accentColor,
-                                foregroundColor:
-                                    isDark ? Colors.black : Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 22,
-                                  vertical: 12,
-                                ),
-                              ),
-                            ),
-                          ],
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(28),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: accentColor.withValues(alpha: 0.1),
+                          ),
+                          child: Icon(
+                            Icons.motion_photos_on,
+                            size: 76,
+                            color: accentColor,
+                          ),
                         ),
-                      ),
-                    )
-                  : LivePhotoViewer(photo: _currentPhoto!),
+                        const SizedBox(height: 20),
+                        Text(
+                          'AnyLive 跨设备实况相册',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: titleColor,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _statusText,
+                          style: TextStyle(fontSize: 13, color: subColor),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 24),
+                        FilledButton.icon(
+                          onPressed: _isLoading ? null : _createLivePack,
+                          icon: const Icon(Icons.add_photo_alternate),
+                          label: Text(Platform.isIOS ? '从相册导入实况' : '制作实况文件'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: accentColor,
+                            foregroundColor: isDark
+                                ? Colors.black
+                                : Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 22,
+                              vertical: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : LivePhotoViewer(photo: _currentPhoto!),
         ),
         if (hasPhoto)
           Positioned(
-            top: 16,
+            bottom: 12,
             right: 16,
             child: Row(
               children: [

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
+
 import '../models/livepack_model.dart';
 
 class LivePhotoViewer extends StatefulWidget {
@@ -97,10 +98,7 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
           children: [
             // 底层：高清静态封面
             Positioned.fill(
-              child: Image.file(
-                widget.photo.coverImage,
-                fit: BoxFit.contain,
-              ),
+              child: Image.file(widget.photo.coverImage, fit: BoxFit.contain),
             ),
 
             // 顶层：实况视频，平时透明，播放时 200ms 丝滑淡入
@@ -127,9 +125,14 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
               top: 16,
               left: 16,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
-                  color: _isPlaying ? Colors.amber.withValues(alpha: 0.9) : Colors.black54,
+                  color: _isPlaying
+                      ? Colors.amber.withValues(alpha: 0.9)
+                      : Colors.black54,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: Colors.white30),
                 ),
@@ -143,7 +146,7 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      _isPlaying ? '正在播放实况' : '实况 LIVE（点击或长按播放）',
+                      _isPlaying ? '正在播放' : '实况 LIVE',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
