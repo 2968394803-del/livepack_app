@@ -152,15 +152,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   UnpackedLivePhoto? get _currentPhoto =>
       _previewQueue.isNotEmpty &&
-          _selectedPreviewIndex >= 0 &&
-          _selectedPreviewIndex < _previewQueue.length
-      ? _previewQueue[_selectedPreviewIndex].photo
-      : null;
+              _selectedPreviewIndex >= 0 &&
+              _selectedPreviewIndex < _previewQueue.length
+          ? _previewQueue[_selectedPreviewIndex].photo
+          : null;
 
   String _statusText = '准备就绪 · 随时互传';
   bool _isLoading = false;
   String? _receiverIp;
-  String _lastManualIp = '';
 
   late AppSettingsData _settings;
   late String _historyDirPath;
@@ -393,6 +392,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             openPath: cachedPath,
           );
           if (!mounted) return;
+
+          // 核心修复：强制切回首页并展示接收到的实况画面
           setState(() {
             _setSinglePreview(
               _BatchPreviewItem(
@@ -403,11 +404,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             );
             _currentNavIndex = 0;
-            _statusText = '已接收：$fileName';
+            _statusText = '已成功接收：$fileName';
           });
+
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('收到来自局域网的实况：$fileName'),
+              content: Text('已成功收到来自局域网的实况：$fileName'),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -646,7 +648,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _currentNavIndex = 0;
         _statusText = failedCount > 0
             ? '已加载 ${loadedItems.length} 个实况（$failedCount 个无效文件跳过）'
-            : '已加载 ${loadedItems.length} 个实况文件，可在底部切换预览';
+            : '已加载 ${loadedItems.length} 个实况文件';
       } else {
         _statusText = '打开失败：所选文件不是有效的 .livepack 格式';
       }
@@ -695,90 +697,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return pairs;
   }
 
-  Future<List<_MediaPair>?> _confirmBatchPairsDialog(
-    List<_MediaPair> initialPairs,
-    int skippedCount,
-  ) async {
-    final pairs = List<_MediaPair>.of(initialPairs);
-    return showDialog<List<_MediaPair>>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: Text('批量配对确认 (${pairs.length} 组)'),
-          content: SizedBox(
-            width: 460,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  skippedCount > 0
-                      ? '已按文件名优先智能配对（另有 $skippedCount 个数量不匹配的未配对文件将跳过，源文件保持原位置与画质不变）：'
-                      : '已按文件名优先智能配对（将无损打包，源文件位置与文件内信息保持不变）：',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                const SizedBox(height: 12),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 280),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: pairs.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 6),
-                    itemBuilder: (_, idx) {
-                      final p = pairs[idx];
-                      return ListTile(
-                        dense: true,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        tileColor: widget.isDarkMode
-                            ? Colors.white.withValues(alpha: 0.05)
-                            : Colors.black.withValues(alpha: 0.04),
-                        title: Text(
-                          '${idx + 1}. ${p.coverFile.uri.pathSegments.last}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: Text(
-                          '视频：${p.videoFile.uri.pathSegments.last}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        trailing: pairs.length > 1
-                            ? IconButton(
-                                icon: const Icon(Icons.close, size: 16),
-                                onPressed: () {
-                                  setModalState(() => pairs.removeAt(idx));
-                                },
-                              )
-                            : null,
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, null),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: pairs.isEmpty ? null : () => Navigator.pop(ctx, pairs),
-              child: Text('开始批量生成 (${pairs.length})'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<void> _createLivePack() async {
     final pairs = <_MediaPair>[];
 
@@ -798,8 +716,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           final item = pickedList[i];
           final stem =
               (item.originalName != null && item.originalName!.trim().isNotEmpty)
-              ? item.originalName!.trim()
-              : 'anylive_${DateTime.now().millisecondsSinceEpoch}_$i';
+                  ? item.originalName!.trim()
+                  : 'anylive_${DateTime.now().millisecondsSinceEpoch}_$i';
           pairs.add(
             _MediaPair(
               coverFile: item.coverJpg,
@@ -838,17 +756,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           );
           return;
         }
-
-        if (matched.length > 1 || images.length != videos.length) {
-          if (!mounted) return;
-          final skipped = (images.length - matched.length).abs() +
-              (videos.length - matched.length).abs();
-          final confirmed = await _confirmBatchPairsDialog(matched, skipped);
-          if (confirmed == null || confirmed.isEmpty || !mounted) return;
-          pairs.addAll(confirmed);
-        } else {
-          pairs.addAll(matched);
-        }
+        pairs.addAll(matched);
       }
 
       if (!mounted) return;
@@ -915,8 +823,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final fileName = '${pair.suggestedName}.livepack';
         final perItemOverrideDir =
             (isDesktop && _settings.saveNextToSource && !pair.fromIosPhotos)
-            ? pair.coverFile.parent.path
-            : batchDir;
+                ? pair.coverFile.parent.path
+                : batchDir;
 
         final savePath = await _resolveSavePath(
           defaultFileName: fileName,
@@ -971,20 +879,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
         _currentNavIndex = 0;
         _statusText = generatedItems.length > 1
-            ? '已无损制作 ${generatedItems.length} 个实况（源文件位置与信息已保持不变）'
-            : '无损保存成功！（源文件位置与信息已保持不变）';
+            ? '已无损制作 ${generatedItems.length} 个实况'
+            : '无损保存成功！';
       });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            generatedItems.length > 1
-                ? '批量无损制作完成（共 ${generatedItems.length} 个），可在下方选择预览'
-                : '实况无损制作成功！',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
     } catch (e) {
       if (!mounted) return;
       setState(() => _statusText = '制作失败：$e');
@@ -1031,9 +928,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final meta = photo.meta;
     final currentItem =
         _previewQueue.isNotEmpty &&
-            _selectedPreviewIndex < _previewQueue.length
-        ? _previewQueue[_selectedPreviewIndex]
-        : null;
+                _selectedPreviewIndex < _previewQueue.length
+            ? _previewQueue[_selectedPreviewIndex]
+            : null;
 
     showDialog(
       context: context,
@@ -1046,27 +943,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Text('文件名称：${currentItem?.name ?? meta.coverFileName}'),
             const SizedBox(height: 6),
             Text(
-              '封面分辨率：${width != null && height != null ? '$width × $height 像素（原分辨率）' : '未知'}',
+              '封面分辨率：${width != null && height != null ? '$width × $height 像素（原画质）' : '未知'}',
             ),
             const SizedBox(height: 6),
-            Text('封面格式与体积：${meta.coverFileName}（${formatSize(coverBytes)}）'),
+            Text('封面大小：${meta.coverFileName}（${formatSize(coverBytes)}）'),
             const SizedBox(height: 6),
-            Text('视频格式与体积：${meta.videoFileName}（${formatSize(videoBytes)}）'),
-            if (meta.originalCoverPath != null) ...[
-              const SizedBox(height: 6),
-              Text('原图位置：${meta.originalCoverPath}'),
-            ],
-            if (meta.originalVideoPath != null) ...[
-              const SizedBox(height: 6),
-              Text('原视频位置：${meta.originalVideoPath}'),
-            ],
+            Text('实况视频大小：${meta.videoFileName}（${formatSize(videoBytes)}）'),
             if (meta.sourceModifiedAt != null) ...[
               const SizedBox(height: 6),
               Text('源文件时间：${_formatDateTime(meta.sourceModifiedAt!)}'),
             ],
             if (currentItem != null) ...[
               const SizedBox(height: 6),
-              Text('生成实况位置：${currentItem.displayPath}'),
+              Text('本地存放：${currentItem.displayPath}'),
             ],
           ],
         ),
@@ -1080,219 +969,393 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _sendPackToSpecificDevice(DiscoveredDevice target) async {
-    final photo = _currentPhoto;
-    if (photo == null) return;
+  /// 批量将选中的多张实况发送给目标设备
+  Future<void> _sendPacksToDevice(
+    DiscoveredDevice target,
+    List<_BatchPreviewItem> items,
+  ) async {
+    if (items.isEmpty) return;
 
     setState(() {
       _isLoading = true;
-      _statusText = '正在投送至 ${target.name}...';
+      _statusText = '正在投送 (0/${items.length}) 至 ${target.name}...';
     });
 
-    try {
-      final zipBytes = await LivePackService.packToBytes(
-        coverImage: photo.coverImage,
-        motionVideo: photo.motionVideo,
-        originalCoverName: photo.meta.originalCoverName,
-        originalVideoName: photo.meta.originalVideoName,
-        originalCoverPath: photo.meta.originalCoverPath,
-        originalVideoPath: photo.meta.originalVideoPath,
-        sourceModifiedAt: photo.meta.sourceModifiedAt,
-      );
-      final currentName = _previewQueue[_selectedPreviewIndex].name;
-      final success = await LanTransferService.sendToDevice(
-        target: target,
-        fileName: currentName.toLowerCase().endsWith('.livepack')
-            ? currentName
-            : 'anylive_${DateTime.now().millisecondsSinceEpoch}.livepack',
-        fileBytes: zipBytes,
-      );
+    int successCount = 0;
+    for (int i = 0; i < items.length; i++) {
+      final item = items[i];
       if (!mounted) return;
       setState(() {
-        _statusText = success
-            ? '✅ 已投送给 ${target.name}'
-            : '❌ 投送失败，请检查网络连接';
+        _statusText = '正在投送 (${i + 1}/${items.length})：${item.name}';
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            success ? '投送成功！对方设备已收到实况' : '投送失败，请确认对方仍处于同一 Wi-Fi 且保持软件打开',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _statusText = '❌ 投送失败：$e');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+
+      try {
+        final zipBytes = await LivePackService.packToBytes(
+          coverImage: item.photo.coverImage,
+          motionVideo: item.photo.motionVideo,
+          originalCoverName: item.photo.meta.originalCoverName,
+          originalVideoName: item.photo.meta.originalVideoName,
+          originalCoverPath: item.photo.meta.originalCoverPath,
+          originalVideoPath: item.photo.meta.originalVideoPath,
+          sourceModifiedAt: item.photo.meta.sourceModifiedAt,
+        );
+
+        final fileName = item.name.toLowerCase().endsWith('.livepack')
+            ? item.name
+            : '${item.name}.livepack';
+
+        final ok = await LanTransferService.sendToDevice(
+          target: target,
+          fileName: fileName,
+          fileBytes: zipBytes,
+        );
+        if (ok) successCount++;
+      } catch (_) {}
     }
-  }
 
-  Future<void> _sendToDevice() async {
-    if (_currentPhoto == null) return;
-
-    setState(() {
-      _isLoading = true;
-      _statusText = '正在雷达搜索设备...';
-    });
-
-    final initialDevices = await LanTransferService.discoverDevices();
     if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    final selectedDevice = await showModalBottomSheet<DiscoveredDevice>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _LanTransferSheet(
-        initialDevices: initialDevices,
-        isDark: widget.isDarkMode,
-        initialManualIp: _lastManualIp,
-        onManualIpUsed: (ip) => _lastManualIp = ip,
-        onRequestQrScan: Platform.isIOS
-            ? () async {
-                Navigator.pop(context);
-                await _scanQrAndProcess();
-              }
-            : null,
+    setState(() {
+      _isLoading = false;
+      _statusText = successCount == items.length
+          ? '✅ 成功投送 $successCount 份实况至 ${target.name}'
+          : '⚠️ 投送完成：$successCount/${items.length} 份成功';
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已向 ${target.name} 发送 $successCount 份实况照片'),
+        behavior: SnackBarBehavior.floating,
       ),
     );
-
-    if (selectedDevice == null || !mounted) return;
-    await _sendPackToSpecificDevice(selectedDevice);
   }
 
-  /// 展示本机收件二维码，或当前实况的分享取图二维码
-  Future<void> _showQrShareOrReceiveDialog() async {
+  /// 统一的「扫码互传」综合弹窗（包含：收件二维码、当前实况分享码、多选实况投送）
+  Future<void> _handleUniversalTransfer() async {
     final ip = _receiverIp ?? await LanTransferService.getLocalIp();
     if (!mounted) return;
 
     if (ip == null || ip.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前未检测到局域网 Wi-Fi IP，请先连接同一 Wi-Fi')),
+        const SnackBar(content: Text('当前未连 Wi-Fi，请先确保与对方连在同一个 Wi-Fi 局域网')),
       );
       return;
     }
 
-    final photo = _currentPhoto;
-    String? shareUrl;
-    String? shareFileName;
+    final hasPhotos = _previewQueue.isNotEmpty;
+    final Set<int> selectedIndices = {
+      if (hasPhotos) _selectedPreviewIndex.clamp(0, _previewQueue.length - 1),
+    };
 
-    if (photo != null) {
-      setState(() {
-        _isLoading = true;
-        _statusText = '正在生成实况分享二维码...';
-      });
+    String? singleShareUrl;
+    if (_currentPhoto != null) {
       try {
+        final photo = _currentPhoto!;
         final packBytes = await LivePackService.packToBytes(
           coverImage: photo.coverImage,
           motionVideo: photo.motionVideo,
-          originalCoverName: photo.meta.originalCoverName,
-          originalVideoName: photo.meta.originalVideoName,
-          originalCoverPath: photo.meta.originalCoverPath,
-          originalVideoPath: photo.meta.originalVideoPath,
-          sourceModifiedAt: photo.meta.sourceModifiedAt,
         );
         final htmlBytes = await HtmlExportService.buildHtmlBytes(photo);
-        shareFileName = _previewQueue[_selectedPreviewIndex].name;
-        shareUrl = LanTransferService.registerSharedPack(
+        singleShareUrl = LanTransferService.registerSharedPack(
           ip: ip,
-          fileName: shareFileName,
+          fileName: _previewQueue[_selectedPreviewIndex].name,
           packBytes: packBytes,
           htmlBytes: htmlBytes,
         );
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('生成二维码失败：$e')),
-          );
-        }
-      } finally {
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-            _statusText = '准备就绪 · 随时互传';
-          });
-        }
-      }
+      } catch (_) {}
     }
 
-    if (!mounted) return;
-    final receivePayload = LanTransferService.buildReceiveQrPayload(
+    final receiveQr = LanTransferService.buildReceiveQrPayload(
       ip: ip,
       deviceName: _settings.deviceName,
     );
 
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        int tab = shareUrl != null ? 0 : 1; // 0: 分享当前实况, 1: 本机收件码
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final qrData = (tab == 0 && shareUrl != null)
-                ? shareUrl
-                : receivePayload;
-            final isShare = tab == 0 && shareUrl != null;
+    if (!mounted) return;
 
-            return AlertDialog(
-              title: Text(isShare ? '扫码接收当前实况' : '本机收件二维码'),
-              content: SizedBox(
-                width: 300,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (shareUrl != null) ...[
-                      SegmentedButton<int>(
-                        segments: const [
-                          ButtonSegment(value: 0, label: Text('分享当前实况')),
-                          ButtonSegment(value: 1, label: Text('本机收件码')),
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        int activeTab = 0; // 0: 我的收件码, 1: 多选发送, 2: 网页分享码
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final isDark = widget.isDarkMode;
+            final accentColor = isDark
+                ? const Color(0xFFF5B82E)
+                : const Color(0xFF235347);
+            final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
+
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 12,
+                  right: 12,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 12,
+                ),
+                child: LiquidGlassBox(
+                  isDark: isDark,
+                  borderRadius: 26,
+                  blur: 28,
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.qr_code_2, color: accentColor, size: 24),
+                          const SizedBox(width: 8),
+                          Text(
+                            '扫码极速互传',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: titleColor,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (Platform.isIOS)
+                            LiquidGlassButton(
+                              isDark: isDark,
+                              icon: Icons.qr_code_scanner,
+                              label: '打开扫一扫',
+                              fontSize: 12,
+                              iconSize: 15,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 7,
+                              ),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _scanQrAndProcess();
+                              },
+                            ),
                         ],
-                        selected: {tab},
-                        onSelectionChanged: (sel) {
-                          setModalState(() => tab = sel.first);
-                        },
                       ),
                       const SizedBox(height: 14),
-                    ],
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: QrImageView(
-                        data: qrData,
-                        version: QrVersions.auto,
-                        size: 210,
-                        backgroundColor: Colors.white,
-                        padding: const EdgeInsets.all(12),
+
+                      // 顶部模式切换选项卡
+                      SegmentedButton<int>(
+                        segments: [
+                          const ButtonSegment(
+                            value: 0,
+                            label: Text('我的收件码'),
+                            icon: Icon(Icons.download, size: 16),
+                          ),
+                          ButtonSegment(
+                            value: 1,
+                            label: Text(
+                              hasPhotos
+                                  ? '多选投送 (${selectedIndices.length})'
+                                  : '多选投送',
+                            ),
+                            icon: const Icon(Icons.upload, size: 16),
+                          ),
+                          if (singleShareUrl != null)
+                            const ButtonSegment(
+                              value: 2,
+                              label: Text('扫码看网页'),
+                              icon: Icon(Icons.language, size: 16),
+                            ),
+                        ],
+                        selected: {activeTab},
+                        onSelectionChanged: (s) {
+                          setSheetState(() => activeTab = s.first);
+                        },
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      isShare
-                          ? '用另一台手机打开 AnyLive「扫一扫」可直接无损收进软件；\n用微信或系统相机扫码也可直接预览与下载。'
-                          : '设备：${_settings.deviceName} ($ip)\n用另一台手机的 AnyLive「扫一扫」即可直接向本机投送文件。',
-                      style: const TextStyle(fontSize: 12),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
+                      const SizedBox(height: 16),
+
+                      // Tab 0: 本机收件码
+                      if (activeTab == 0) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: QrImageView(
+                            data: receiveQr,
+                            size: 190,
+                            backgroundColor: Colors.white,
+                            padding: const EdgeInsets.all(10),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '让对方用 AnyLive「扫一扫」此码，即可秒传实况至本机\n当前设备：${_settings.deviceName} ($ip)',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+
+                      // Tab 1: 多选实况一键扫码投送
+                      if (activeTab == 1) ...[
+                        if (!hasPhotos)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              '当前暂无制作好的实况文件，请先在主页制作或打开实况',
+                              style: TextStyle(fontSize: 13, color: Colors.grey),
+                            ),
+                          )
+                        else ...[
+                          Row(
+                            children: [
+                              Text(
+                                '已选 ${selectedIndices.length} / ${_previewQueue.length} 份实况',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const Spacer(),
+                              TextButton(
+                                onPressed: () {
+                                  setSheetState(() {
+                                    if (selectedIndices.length ==
+                                        _previewQueue.length) {
+                                      selectedIndices.clear();
+                                    } else {
+                                      selectedIndices.addAll(
+                                        List.generate(
+                                          _previewQueue.length,
+                                          (i) => i,
+                                        ),
+                                      );
+                                    }
+                                  });
+                                },
+                                child: Text(
+                                  selectedIndices.length ==
+                                          _previewQueue.length
+                                      ? '取消全选'
+                                      : '全选',
+                                ),
+                              ),
+                            ],
+                          ),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 180),
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: _previewQueue.length,
+                              itemBuilder: (_, idx) {
+                                final item = _previewQueue[idx];
+                                final checked =
+                                    selectedIndices.contains(idx);
+                                return CheckboxListTile(
+                                  dense: true,
+                                  value: checked,
+                                  title: Text(
+                                    item.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  secondary: ClipRRect(
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Image.file(
+                                      item.photo.coverImage,
+                                      width: 36,
+                                      height: 36,
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                  onChanged: (v) {
+                                    setSheetState(() {
+                                      if (v == true) {
+                                        selectedIndices.add(idx);
+                                      } else {
+                                        selectedIndices.remove(idx);
+                                      }
+                                    });
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              if (Platform.isIOS)
+                                Expanded(
+                                  child: LiquidGlassButton(
+                                    isDark: isDark,
+                                    icon: Icons.qr_code_scanner,
+                                    label: '扫对方码投送 (${selectedIndices.length})',
+                                    onPressed: selectedIndices.isEmpty
+                                        ? null
+                                        : () {
+                                            final toSend = selectedIndices
+                                                .map((i) => _previewQueue[i])
+                                                .toList();
+                                            Navigator.pop(ctx);
+                                            _scanQrAndSendSpecificItems(
+                                              toSend,
+                                            );
+                                          },
+                                  ),
+                                ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: LiquidGlassButton(
+                                  isDark: isDark,
+                                  tintColor: accentColor,
+                                  foregroundColor: isDark
+                                      ? const Color(0xFFFFE082)
+                                      : const Color(0xFF14382F),
+                                  icon: Icons.radar,
+                                  label: '雷达搜设备投送',
+                                  onPressed: selectedIndices.isEmpty
+                                      ? null
+                                      : () async {
+                                          final toSend = selectedIndices
+                                              .map((i) => _previewQueue[i])
+                                              .toList();
+                                          Navigator.pop(ctx);
+                                          final devices =
+                                              await LanTransferService
+                                                  .discoverDevices();
+                                          if (!mounted || devices.isEmpty) {
+                                            if (mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    '未发现局域网设备，请直接用手机互相扫码',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                            return;
+                                          }
+                                          await _sendPacksToDevice(
+                                            devices.first,
+                                            toSend,
+                                          );
+                                        },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+
+                      // Tab 2: 扫码直接在网页打开
+                      if (activeTab == 2 && singleShareUrl != null) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: QrImageView(
+                            data: singleShareUrl,
+                            size: 190,
+                            backgroundColor: Colors.white,
+                            padding: const EdgeInsets.all(10),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          '微信、系统相机或其他手机扫一扫\n无需安装 AnyLive 即可直接播放实况与保存原画',
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-              actions: [
-                if (Platform.isIOS)
-                  TextButton.icon(
-                    icon: const Icon(Icons.qr_code_scanner, size: 18),
-                    label: const Text('打开扫一扫'),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _scanQrAndProcess();
-                    },
-                  ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('完成'),
-                ),
-              ],
             );
           },
         );
@@ -1300,10 +1363,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  /// iOS 扫一扫二维码并自动执行投送或接收
+  /// 扫描对方收件二维码后，将选定的多份实况直接发给对方
+  Future<void> _scanQrAndSendSpecificItems(
+    List<_BatchPreviewItem> items,
+  ) async {
+    if (!Platform.isIOS || items.isEmpty) return;
+    try {
+      final code = await IosLivePhotoService.scanQrCode();
+      if (code == null || code.trim().isEmpty || !mounted) return;
+
+      final action = LanTransferService.parseQrPayload(code);
+      if (action is QrSendToDeviceAction) {
+        await _sendPacksToDevice(action.device, items);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('请扫描对方设备展示的「我的收件码」')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('扫码失败：$e')),
+        );
+      }
+    }
+  }
+
+  /// 扫一扫处理（兼容接收和发送）
   Future<void> _scanQrAndProcess() async {
     if (!Platform.isIOS) {
-      await _showQrShareOrReceiveDialog();
+      await _handleUniversalTransfer();
       return;
     }
 
@@ -1321,12 +1410,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
       switch (action) {
         case QrSendToDeviceAction(:final device):
-          if (_currentPhoto == null) {
-            // 若当前还没选实况，先选好再自动发给扫到的设备
+          if (_previewQueue.isEmpty) {
             await _createLivePack();
-            if (!mounted || _currentPhoto == null) return;
+            if (!mounted || _previewQueue.isEmpty) return;
           }
-          await _sendPackToSpecificDevice(device);
+          await _sendPacksToDevice(device, [
+            _previewQueue[_selectedPreviewIndex],
+          ]);
         case QrPullPackAction(:final packUrl):
           setState(() {
             _isLoading = true;
@@ -1341,7 +1431,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _statusText = '扫码下载失败，请确认双方在同一 Wi-Fi 下';
             });
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('接收失败：请确认双方连在同一个 Wi-Fi 且对方保持页面打开')),
+              const SnackBar(
+                content: Text('接收失败：请确认双方连在同一个 Wi-Fi 且对方保持页面打开'),
+              ),
             );
             return;
           }
@@ -1387,68 +1479,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _exportHtml() async {
-    final photo = _currentPhoto;
-    if (photo == null) return;
-    setState(() {
-      _isLoading = true;
-      _statusText = '正在生成网页实况...';
-    });
-    try {
-      final htmlBytes = await HtmlExportService.buildHtmlBytes(photo);
-      final saved = await _resolveSavePath(
-        defaultFileName:
-            'anylive_${DateTime.now().millisecondsSinceEpoch}.html',
-        ext: '.html',
-        bytes: htmlBytes,
-      );
-      if (!mounted) return;
-      setState(() => _statusText = saved == null ? '已取消导出' : '网页实况导出成功！');
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _statusText = '导出失败：$e');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  void _showNetworkStatusDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('局域网互传状态'),
-        content: Text(
-          _receiverIp != null
-              ? '当前设备：${_settings.deviceName}\n本机 IP：$_receiverIp\n接收端口：${LanTransferService.httpPort}\n\n同一 Wi-Fi 下可自动雷达搜索，或点击下方展示「收件二维码」让对方扫码直连。'
-              : '尚未检测到有效 Wi-Fi IP，请确认已连接局域网并授权本地网络权限后点击刷新。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _startLanReceiver();
-            },
-            child: const Text('刷新服务'),
-          ),
-          TextButton.icon(
-            icon: const Icon(Icons.qr_code_2, size: 18),
-            label: const Text('收件二维码'),
-            onPressed: () {
-              Navigator.pop(ctx);
-              _showQrShareOrReceiveDialog();
-            },
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
-    );
-  }
-
   String _formatDateTime(String iso) {
     final dt = DateTime.tryParse(iso)?.toLocal();
     if (dt == null) return '';
@@ -1484,9 +1514,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final hasPhoto = _currentPhoto != null;
     final isDark = widget.isDarkMode;
     final isMobile = Platform.isIOS || Platform.isAndroid;
-    final accentColor = isDark
-        ? const Color(0xFFF5B82E)
-        : const Color(0xFF235347);
+    final accentColor =
+        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
 
     return Scaffold(
       extendBody: isMobile,
@@ -1504,83 +1533,43 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         actions: [
-          if (isMobile) ...[
-            if (Platform.isIOS)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: GestureDetector(
-                  onTap: _isLoading ? null : _scanQrAndProcess,
-                  child: LiquidGlassBox(
-                    isDark: isDark,
-                    borderRadius: 999,
-                    blur: 20,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.qr_code_scanner,
-                          size: 16,
-                          color: accentColor,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '扫一扫',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: isDark
-                                ? Colors.white
-                                : const Color(0xFF1A1D1F),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+          // 右上角全界面唯一的「扫码互传」按钮
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: GestureDetector(
+              onTap: _isLoading ? null : _handleUniversalTransfer,
+              child: LiquidGlassBox(
+                isDark: isDark,
+                borderRadius: 999,
+                blur: 20,
+                tintColor: accentColor,
+                tintAlpha: 0.18,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: GestureDetector(
-                onTap: _showNetworkStatusDialog,
-                child: LiquidGlassBox(
-                  isDark: isDark,
-                  borderRadius: 999,
-                  blur: 20,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.circle,
-                        size: 9,
-                        color: _receiverIp != null
-                            ? const Color(0xFF34D399)
-                            : Colors.grey,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.qr_code_2,
+                      size: 17,
+                      color: isDark ? const Color(0xFFFFE082) : accentColor,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      '扫码互传',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? const Color(0xFFFFE082) : accentColor,
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _receiverIp ?? '未连 Wi-Fi',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: isDark
-                              ? Colors.white
-                              : const Color(0xFF1A1D1F),
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
+          ),
         ],
       ),
       body: _buildAmbientBackdrop(
@@ -1635,8 +1624,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_currentNavIndex == 3) {
       return _buildSettingsView(isDark, isMobile: true);
     }
+    // 留出 84 像素给底部悬浮胶囊栏，画布整体上移，与导航栏彻底 0 遮挡
     return Padding(
-      padding: const EdgeInsets.only(bottom: 92),
+      padding: const EdgeInsets.only(bottom: 84),
       child: _buildHomeView(hasPhoto, isDark),
     );
   }
@@ -1644,9 +1634,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _buildDesktopBody(bool hasPhoto, bool isDark) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor = isDark
-        ? const Color(0xFFF5B82E)
-        : const Color(0xFF235347);
+    final accentColor =
+        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
 
     return Row(
       children: [
@@ -1712,7 +1701,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
                 const Spacer(),
                 GestureDetector(
-                  onTap: _showNetworkStatusDialog,
+                  onTap: _handleUniversalTransfer,
                   child: LiquidGlassBox(
                     isDark: isDark,
                     borderRadius: 16,
@@ -1746,13 +1735,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 ),
                               ),
                             ),
-                            GestureDetector(
-                              onTap: _showQrShareOrReceiveDialog,
-                              child: Icon(
-                                Icons.qr_code_2,
-                                size: 20,
-                                color: accentColor,
-                              ),
+                            Icon(
+                              Icons.qr_code_2,
+                              size: 20,
+                              color: accentColor,
                             ),
                           ],
                         ),
@@ -1767,7 +1753,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '本机 IP：${_receiverIp ?? '未获取'}（点右侧码图标收件）',
+                          '本机 IP：${_receiverIp ?? '未获取'}（点此弹码）',
                           style: TextStyle(fontSize: 11, color: subColor),
                         ),
                         const SizedBox(height: 4),
@@ -1793,8 +1779,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: _currentNavIndex == 2
                   ? _buildHistoryView(isDark)
                   : (_currentNavIndex == 3
-                        ? _buildSettingsView(isDark)
-                        : _buildHomeView(hasPhoto, isDark)),
+                      ? _buildSettingsView(isDark)
+                      : _buildHomeView(hasPhoto, isDark)),
             ),
           ),
         ),
@@ -1805,9 +1791,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _buildHistoryView(bool isDark, {bool isMobile = false}) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor = isDark
-        ? const Color(0xFFF5B82E)
-        : const Color(0xFF235347);
+    final accentColor =
+        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -2080,9 +2065,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor = isDark
-        ? const Color(0xFFF5B82E)
-        : const Color(0xFF235347);
+    final accentColor =
+        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
 
     return GestureDetector(
       onTap: onTap,
@@ -2139,15 +2123,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     const accent = Color(0xFFF5B82E);
     return LiquidGlassBox(
       isDark: true,
-      borderRadius: 20,
+      borderRadius: 18,
       blur: 22,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       child: SizedBox(
-        height: 52,
+        height: 48,
         child: Row(
           children: [
             IconButton(
-              icon: const Icon(Icons.chevron_left, color: Colors.white),
+              icon: const Icon(Icons.chevron_left, color: Colors.white, size: 20),
               tooltip: '上一张',
               onPressed: _selectedPreviewIndex > 0
                   ? () => setState(() => _selectedPreviewIndex--)
@@ -2157,7 +2141,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _previewQueue.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
                 itemBuilder: (_, index) {
                   final item = _previewQueue[index];
                   final isSelected = index == _selectedPreviewIndex;
@@ -2165,18 +2149,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     onTap: () => setState(() => _selectedPreviewIndex = index),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
-                      width: isSelected ? 56 : 46,
+                      width: isSelected ? 50 : 40,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(8),
                         border: Border.all(
                           color: isSelected
                               ? accent
                               : Colors.white.withValues(alpha: 0.25),
-                          width: isSelected ? 2.4 : 1.0,
+                          width: isSelected ? 2.2 : 1.0,
                         ),
                       ),
                       child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(6),
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
@@ -2186,7 +2170,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ),
                             if (!isSelected)
                               Container(
-                                color: Colors.black.withValues(alpha: 0.28),
+                                color: Colors.black.withValues(alpha: 0.32),
                               ),
                           ],
                         ),
@@ -2197,7 +2181,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
             IconButton(
-              icon: const Icon(Icons.chevron_right, color: Colors.white),
+              icon: const Icon(Icons.chevron_right, color: Colors.white, size: 20),
               tooltip: '下一张',
               onPressed: _selectedPreviewIndex < _previewQueue.length - 1
                   ? () => setState(() => _selectedPreviewIndex++)
@@ -2209,13 +2193,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  /// 三段式零遮挡主视图：顶部状态栏 + 中间独立画布 + 底部独立控制坞
+  /// 极简纯粹零遮挡主视图：删除了底部多余按钮，整幅画面完整上移，与底部导航栏彻底分离
   Widget _buildHomeView(bool hasPhoto, bool isDark) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor = isDark
-        ? const Color(0xFFF5B82E)
-        : const Color(0xFF235347);
+    final accentColor =
+        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
 
     if (_isLoading) {
       return Center(
@@ -2269,38 +2252,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 26),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                alignment: WrapAlignment.center,
-                children: [
-                  LiquidGlassButton(
-                    isDark: isDark,
-                    tintColor: accentColor,
-                    foregroundColor: isDark
-                        ? const Color(0xFFFFE082)
-                        : const Color(0xFF14382F),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 22,
-                      vertical: 14,
-                    ),
-                    icon: Icons.add_photo_alternate,
-                    label: Platform.isIOS ? '从相册多选导入' : '制作/批量制作实况',
-                    onPressed: _createLivePack,
-                  ),
-                  LiquidGlassButton(
-                    isDark: isDark,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 14,
-                    ),
-                    icon: Platform.isIOS ? Icons.qr_code_scanner : Icons.qr_code_2,
-                    label: Platform.isIOS ? '扫码收/传实况' : '本机收件二维码',
-                    onPressed: Platform.isIOS
-                        ? _scanQrAndProcess
-                        : _showQrShareOrReceiveDialog,
-                  ),
-                ],
+              LiquidGlassButton(
+                isDark: isDark,
+                tintColor: accentColor,
+                foregroundColor: isDark
+                    ? const Color(0xFFFFE082)
+                    : const Color(0xFF14382F),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 14,
+                ),
+                icon: Icons.add_photo_alternate,
+                label: Platform.isIOS ? '从相册多选导入实况' : '制作/批量制作实况',
+                onPressed: _createLivePack,
               ),
             ],
           ),
@@ -2315,9 +2279,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     return Column(
       children: [
-        // 1. 顶部独立信息栏（完全在图片区域外）
+        // 顶部信息条：LIVE 状态 + 文件名 + 进度 + ⓘ 信息
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
           child: Row(
             children: [
               LiquidGlassBox(
@@ -2399,7 +2363,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
 
-        // 2. 中间独立画布（任何比例图片都能完整展示，0遮挡）
+        // 中间独立弹性画布：拥有最大垂直视野，任何比例图片均居中完整展示，绝无遮挡
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -2418,68 +2382,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
 
-        // 3. 底部独立液态玻璃操控坞（在图片下方，不压住任何画面）
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  LiquidGlassButton(
-                    isDark: isDark,
-                    tintColor: accentColor,
-                    foregroundColor: isDark
-                        ? const Color(0xFFFFE8A3)
-                        : const Color(0xFF14382F),
-                    icon: Icons.radar,
-                    iconSize: 16,
-                    fontSize: 13,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    label: '雷达投送',
-                    onPressed: _sendToDevice,
-                  ),
-                  LiquidGlassButton(
-                    isDark: isDark,
-                    foregroundColor: titleColor,
-                    icon: Icons.qr_code_2,
-                    iconSize: 16,
-                    fontSize: 13,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    label: '扫码互传',
-                    onPressed: _showQrShareOrReceiveDialog,
-                  ),
-                  LiquidGlassButton(
-                    isDark: isDark,
-                    foregroundColor: titleColor,
-                    icon: Icons.language,
-                    iconSize: 16,
-                    fontSize: 13,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    label: '导出网页',
-                    onPressed: _exportHtml,
-                  ),
-                ],
-              ),
-              if (_previewQueue.length > 1) ...[
-                const SizedBox(height: 8),
-                _buildPreviewThumbnailBar(),
-              ],
-            ],
+        // 仅在有多张实况时展示紧凑缩略图条，完全不占用图片上方空间
+        if (_previewQueue.length > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
+            child: _buildPreviewThumbnailBar(),
           ),
-        ),
       ],
     );
   }
@@ -2491,9 +2399,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     required VoidCallback onTap,
     required bool isDark,
   }) {
-    final accentColor = isDark
-        ? const Color(0xFFF5B82E)
-        : const Color(0xFF235347);
+    final accentColor =
+        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
     final normalColor = isDark ? Colors.white70 : const Color(0xFF1A1D1F);
 
     return MouseRegion(
@@ -2541,263 +2448,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LanTransferSheet extends StatefulWidget {
-  final List<DiscoveredDevice> initialDevices;
-  final bool isDark;
-  final String initialManualIp;
-  final ValueChanged<String> onManualIpUsed;
-  final Future<void> Function()? onRequestQrScan;
-
-  const _LanTransferSheet({
-    required this.initialDevices,
-    required this.isDark,
-    required this.initialManualIp,
-    required this.onManualIpUsed,
-    this.onRequestQrScan,
-  });
-
-  @override
-  State<_LanTransferSheet> createState() => _LanTransferSheetState();
-}
-
-class _LanTransferSheetState extends State<_LanTransferSheet> {
-  late List<DiscoveredDevice> _devices;
-  late final TextEditingController _ipController;
-  bool _isScanning = false;
-  bool _isProbing = false;
-  String? _manualError;
-
-  @override
-  void initState() {
-    super.initState();
-    _devices = List.of(widget.initialDevices);
-    _ipController = TextEditingController(text: widget.initialManualIp);
-  }
-
-  @override
-  void dispose() {
-    _ipController.dispose();
-    super.dispose();
-  }
-
-  IconData _iconForPlatform(String platform) {
-    switch (platform) {
-      case 'ios':
-        return Icons.phone_iphone;
-      case 'android':
-        return Icons.phone_android;
-      case 'macos':
-        return Icons.laptop_mac;
-      case 'windows':
-        return Icons.laptop_windows;
-      default:
-        return Icons.devices;
-    }
-  }
-
-  Future<void> _rescan() async {
-    setState(() {
-      _isScanning = true;
-      _manualError = null;
-    });
-    final found = await LanTransferService.discoverDevices();
-    if (!mounted) return;
-    setState(() {
-      _devices = found;
-      _isScanning = false;
-    });
-  }
-
-  Future<void> _connectManual() async {
-    final raw = _ipController.text.trim();
-    if (raw.isEmpty) {
-      setState(() => _manualError = '请输入对方界面显示的局域网 IP');
-      return;
-    }
-    setState(() {
-      _isProbing = true;
-      _manualError = null;
-    });
-    final device = await LanTransferService.probeDevice(raw);
-    if (!mounted) return;
-    setState(() => _isProbing = false);
-
-    if (device == null) {
-      setState(() {
-        _manualError = '连接失败：请确认在同一 Wi-Fi 下、IP 正确且对方已打开 AnyLive';
-      });
-      return;
-    }
-    widget.onManualIpUsed(raw);
-    Navigator.pop(context, device);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final accentColor = widget.isDark
-        ? const Color(0xFFF5B82E)
-        : const Color(0xFF235347);
-    final subColor = widget.isDark ? Colors.white60 : const Color(0xFF5A6562);
-
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 12,
-          right: 12,
-          bottom: MediaQuery.of(context).viewInsets.bottom + 12,
-        ),
-        child: LiquidGlassBox(
-          isDark: widget.isDark,
-          borderRadius: 26,
-          blur: 28,
-          padding: const EdgeInsets.all(22),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 520),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        '选择投送目标',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    if (widget.onRequestQrScan != null)
-                      TextButton.icon(
-                        onPressed: widget.onRequestQrScan,
-                        icon: const Icon(Icons.qr_code_scanner, size: 18),
-                        label: const Text('扫码'),
-                      ),
-                    TextButton.icon(
-                      onPressed: _isScanning ? null : _rescan,
-                      icon: _isScanning
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.refresh, size: 18),
-                      label: Text(_isScanning ? '扫描中' : '刷新'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (_devices.isEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: widget.isDark
-                          ? Colors.white.withValues(alpha: 0.06)
-                          : Colors.black.withValues(alpha: 0.04),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(
-                      '雷达暂未搜到设备。请确认双方连在同一个 Wi-Fi 且都打开了 AnyLive；也可点击右上角「扫码」或在下方输入对方 IP 直连。',
-                      style: TextStyle(fontSize: 12, color: subColor),
-                    ),
-                  )
-                else
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: _devices.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (_, index) {
-                        final device = _devices[index];
-                        return ListTile(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          tileColor: widget.isDark
-                              ? Colors.white.withValues(alpha: 0.07)
-                              : Colors.white.withValues(alpha: 0.65),
-                          leading: Icon(
-                            _iconForPlatform(device.platform),
-                            color: accentColor,
-                            size: 30,
-                          ),
-                          title: Text(
-                            device.name,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text('${device.ip}:${device.port}'),
-                          trailing: Icon(
-                            Icons.send_rounded,
-                            color: accentColor,
-                            size: 18,
-                          ),
-                          onTap: () => Navigator.pop(context, device),
-                        );
-                      },
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                Text(
-                  '或输入对方 IP 直连投送',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: subColor,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _ipController,
-                        keyboardType: TextInputType.url,
-                        decoration: InputDecoration(
-                          hintText: '例如 192.168.1.105',
-                          isDense: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    LiquidGlassButton(
-                      isDark: widget.isDark,
-                      tintColor: accentColor,
-                      foregroundColor: widget.isDark
-                          ? const Color(0xFFFFE082)
-                          : const Color(0xFF14382F),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      label: _isProbing ? '连接中...' : '直连发送',
-                      onPressed: _isProbing ? null : _connectManual,
-                    ),
-                  ],
-                ),
-                if (_manualError != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _manualError!,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.redAccent,
-                    ),
-                  ),
-                ],
-              ],
-            ),
           ),
         ),
       ),
