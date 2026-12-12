@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -1626,7 +1626,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     // 留出 84 像素给底部悬浮胶囊栏，画布整体上移，与导航栏彻底 0 遮挡
     return Padding(
-      padding: const EdgeInsets.only(bottom: 84),
+      padding: const EdgeInsets.only(bottom: 138),
       child: _buildHomeView(hasPhoto, isDark),
     );
   }
