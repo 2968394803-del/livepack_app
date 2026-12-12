@@ -1,5 +1,4 @@
 import 'dart:io';
-
 import 'package:flutter/services.dart';
 
 class PickedIosLivePhoto {
@@ -15,9 +14,8 @@ class PickedIosLivePhoto {
 }
 
 class IosLivePhotoService {
-  static const MethodChannel _channel = MethodChannel(
-    'com.livepack.app/live_photo',
-  );
+  static const MethodChannel _channel =
+      MethodChannel('com.livepack.app/live_photo');
 
   /// 单选提取（保持兼容）
   static Future<PickedIosLivePhoto?> pickAndConvertLivePhoto() async {
@@ -72,5 +70,13 @@ class IosLivePhotoService {
       }
     }
     return picked;
+  }
+
+  /// 调用 iOS 原生相机扫描二维码
+  static Future<String?> scanQrCode() async {
+    if (!Platform.isIOS) {
+      throw UnsupportedError('原生扫码仅支持在 iPhone 端使用');
+    }
+    return _channel.invokeMethod<String>('scanQrCode');
   }
 }

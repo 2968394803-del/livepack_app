@@ -44,6 +44,7 @@ dependencies:
   shelf_router: ^1.1.5
   http: ^1.6.0
   network_info_plus: ^8.2.2
+  qr_flutter: ^4.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

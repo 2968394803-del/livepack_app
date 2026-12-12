@@ -62,5 +62,7 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>AnyLive 需要使用相机扫描二维码，以便快速接收或投送实况文件。</string>
 </dict>
 </plist>

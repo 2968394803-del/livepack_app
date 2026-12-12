@@ -6,8 +6,15 @@ import 'liquid_glass.dart';
 
 class LivePhotoViewer extends StatefulWidget {
   final UnpackedLivePhoto photo;
+  final bool showBadge;
+  final ValueChanged<bool>? onPlayingChanged;
 
-  const LivePhotoViewer({super.key, required this.photo});
+  const LivePhotoViewer({
+    super.key,
+    required this.photo,
+    this.showBadge = true,
+    this.onPlayingChanged,
+  });
 
   @override
   State<LivePhotoViewer> createState() => _LivePhotoViewerState();
@@ -38,6 +45,7 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
       _isReady = false;
       _isPlaying = false;
     }
+    widget.onPlayingChanged?.call(false);
 
     await oldController?.dispose();
 
@@ -85,6 +93,7 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
     final controller = _controller;
     if (!_isReady || controller == null || _isPlaying) return;
     setState(() => _isPlaying = true);
+    widget.onPlayingChanged?.call(true);
     await controller.seekTo(Duration.zero);
     if (!mounted || _controller != controller || !_isPlaying) return;
     await controller.play();
@@ -98,6 +107,7 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
     } else {
       _isPlaying = false;
     }
+    widget.onPlayingChanged?.call(false);
     if (controller != null) {
       await controller.pause();
       await controller.seekTo(Duration.zero);
@@ -145,44 +155,45 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
                   ),
                 ),
               ),
-            Positioned(
-              top: 16,
-              left: 16,
-              child: LiquidGlassBox(
-                isDark: true,
-                borderRadius: 999,
-                blur: 18,
-                tintColor: _isPlaying ? const Color(0xFFF5B82E) : null,
-                tintAlpha: _isPlaying ? 0.36 : 0.14,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.motion_photos_on,
-                      size: 16,
-                      color: _isPlaying
-                          ? const Color(0xFFFFE082)
-                          : Colors.white,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      _isPlaying ? '正在播放' : '实况 LIVE',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
+            if (widget.showBadge)
+              Positioned(
+                top: 16,
+                left: 16,
+                child: LiquidGlassBox(
+                  isDark: true,
+                  borderRadius: 999,
+                  blur: 18,
+                  tintColor: _isPlaying ? const Color(0xFFF5B82E) : null,
+                  tintAlpha: _isPlaying ? 0.36 : 0.14,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.motion_photos_on,
+                        size: 16,
                         color: _isPlaying
                             ? const Color(0xFFFFE082)
                             : Colors.white,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      Text(
+                        _isPlaying ? '正在播放' : '实况 LIVE',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: _isPlaying
+                              ? const Color(0xFFFFE082)
+                              : Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),

@@ -23,11 +23,114 @@ class DiscoveredDevice {
   });
 }
 
+sealed class QrActionResult {}
+
+class QrSendToDeviceAction extends QrActionResult {
+  final DiscoveredDevice device;
+  QrSendToDeviceAction(this.device);
+}
+
+class QrPullPackAction extends QrActionResult {
+  final String packUrl;
+  QrPullPackAction(this.packUrl);
+}
+
 class LanTransferService {
   static HttpServer? _httpServer;
   static RawDatagramSocket? _udpSocket;
   static const int httpPort = 8089;
   static const int udpPort = 8088;
+
+  static final Map<String, ({String fileName, Uint8List packBytes, Uint8List htmlBytes})>
+      _sharedPacks = {};
+
+  /// 生成本机收件二维码内容
+  static String buildReceiveQrPayload({
+    required String ip,
+    required String deviceName,
+  }) {
+    return 'anylive://send?ip=${Uri.encodeComponent(ip)}&port=$httpPort&name=${Uri.encodeComponent(deviceName)}';
+  }
+
+  /// 注册当前实况到本机 HTTP 服务，返回供扫码预览和直链下载的 URL
+  static String registerSharedPack({
+    required String ip,
+    required String fileName,
+    required Uint8List packBytes,
+    required Uint8List htmlBytes,
+  }) {
+    final token = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    if (_sharedPacks.length >= 10) {
+      _sharedPacks.remove(_sharedPacks.keys.first);
+    }
+    _sharedPacks[token] = (
+      fileName: fileName,
+      packBytes: packBytes,
+      htmlBytes: htmlBytes,
+    );
+    return 'http://$ip:$httpPort/live/$token';
+  }
+
+  /// 解析扫码得到的二维码内容
+  static QrActionResult? parseQrPayload(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+
+    final uri = Uri.tryParse(text);
+    if (uri != null && uri.scheme == 'anylive' && uri.host == 'send') {
+      final ip = uri.queryParameters['ip']?.trim() ?? '';
+      final port =
+          int.tryParse(uri.queryParameters['port'] ?? '') ?? httpPort;
+      final name = uri.queryParameters['name']?.trim();
+      if (ip.isNotEmpty) {
+        return QrSendToDeviceAction(
+          DiscoveredDevice(
+            name: (name != null && name.isNotEmpty) ? name : ip,
+            ip: ip,
+            port: port,
+          ),
+        );
+      }
+    }
+
+    if (uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty) {
+      final path = uri.path;
+      if (path.startsWith('/live/')) {
+        final token = path.substring('/live/'.length);
+        if (token.isNotEmpty) {
+          final packUri = uri.replace(path: '/pack/$token');
+          return QrPullPackAction(packUri.toString());
+        }
+      }
+      if (path.startsWith('/pack/')) {
+        return QrPullPackAction(text);
+      }
+    }
+
+    return null;
+  }
+
+  /// 从分享二维码 URL 拉取 .livepack 文件
+  static Future<({String fileName, Uint8List bytes})?> downloadPackFromUrl(
+    String packUrl,
+  ) async {
+    try {
+      final resp = await http
+          .get(Uri.parse(packUrl))
+          .timeout(const Duration(seconds: 60));
+      if (resp.statusCode != 200) return null;
+
+      final headerName = resp.headers['x-file-name'];
+      final fileName = (headerName != null && headerName.isNotEmpty)
+          ? Uri.decodeComponent(headerName)
+          : 'qr_live_${DateTime.now().millisecondsSinceEpoch}.livepack';
+      return (fileName: fileName, bytes: resp.bodyBytes);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// 获取所有本机局域网 IPv4 地址
   static Future<List<String>> getAllLocalIps() async {
@@ -44,7 +147,7 @@ class LanTransferService {
     return ips;
   }
 
-  /// 获取最优先的局域网本机 IP（优先 Wi-Fi / 192.168 段）
+  /// 获取最优先的局域网本机 IP（优先 192.168 段）
   static Future<String?> getLocalIp() async {
     try {
       final info = NetworkInfo();
@@ -64,7 +167,7 @@ class LanTransferService {
     return ips.first;
   }
 
-  /// 【电脑端 & 手机端通用】启动 HTTP 接收服务 + UDP 雷达响应广播
+  /// 启动 HTTP 接收与二维码分享服务 + UDP 雷达响应广播
   static Future<String?> startReceiver({
     required String deviceName,
     required Function(String fileName, Uint8List bytes) onFileReceived,
@@ -81,6 +184,36 @@ class LanTransferService {
           'platform': Platform.operatingSystem,
         }),
         headers: {'Content-Type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    router.get('/live/<token>', (Request request, String token) {
+      final entry = _sharedPacks[token];
+      if (entry == null) {
+        return Response.notFound(
+          '分享链接已失效，请在原设备重新生成二维码',
+          headers: {'Content-Type': 'text/plain; charset=utf-8'},
+        );
+      }
+      return Response.ok(
+        entry.htmlBytes,
+        headers: {'Content-Type': 'text/html; charset=utf-8'},
+      );
+    });
+
+    router.get('/pack/<token>', (Request request, String token) {
+      final entry = _sharedPacks[token];
+      if (entry == null) {
+        return Response.notFound('Not found');
+      }
+      return Response.ok(
+        entry.packBytes,
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'x-file-name': Uri.encodeComponent(entry.fileName),
+          'Content-Disposition':
+              'attachment; filename="${Uri.encodeComponent(entry.fileName)}"',
+        },
       );
     });
 
@@ -128,7 +261,11 @@ class LanTransferService {
                     'platform': Platform.operatingSystem,
                   }),
                 );
-                _udpSocket?.send(responseData, datagram.address, datagram.port);
+                _udpSocket?.send(
+                  responseData,
+                  datagram.address,
+                  datagram.port,
+                );
               }
             } catch (_) {}
           }
@@ -142,7 +279,6 @@ class LanTransferService {
     }
   }
 
-  /// 停止接收服务
   static Future<void> stopReceiver() async {
     _udpSocket?.close();
     _udpSocket = null;
@@ -150,7 +286,6 @@ class LanTransferService {
     _httpServer = null;
   }
 
-  /// 收集广播目标地址（全局广播 + 各网卡 /24 子网广播）
   static Future<List<InternetAddress>> _collectBroadcastTargets() async {
     final targets = <String, InternetAddress>{
       '255.255.255.255': InternetAddress('255.255.255.255'),
@@ -169,7 +304,6 @@ class LanTransferService {
     return targets.values.toList();
   }
 
-  /// 【电脑端 & 手机端通用】雷达搜索同一 Wi-Fi 下在线设备（自动排除自己）
   static Future<List<DiscoveredDevice>> discoverDevices({
     Duration timeout = const Duration(seconds: 3),
   }) async {
@@ -202,11 +336,10 @@ class LanTransferService {
           if (datagram != null) {
             try {
               final ip = datagram.address.address;
-              if (localIps.contains(ip)) return; // 过滤本机回环
+              if (localIps.contains(ip)) return;
 
-              final json = jsonDecode(
-                utf8.decode(datagram.data, allowMalformed: true),
-              );
+              final json =
+                  jsonDecode(utf8.decode(datagram.data, allowMalformed: true));
               if (json is! Map<String, dynamic>) return;
               final name = json['name'] as String?;
               final port = (json['port'] as num?)?.toInt();
@@ -240,7 +373,6 @@ class LanTransferService {
     }
   }
 
-  /// 【直连兜底】通过对方显示的 IP 验证并获取设备信息
   static Future<DiscoveredDevice?> probeDevice(String rawInput) async {
     var cleaned = rawInput.trim().replaceFirst(RegExp(r'^https?://'), '');
     if (cleaned.isEmpty) return null;
@@ -270,7 +402,6 @@ class LanTransferService {
     return null;
   }
 
-  /// 全速发送实况包到目标设备
   static Future<bool> sendToDevice({
     required DiscoveredDevice target,
     required String fileName,

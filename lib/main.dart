@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'models/livepack_model.dart';
 import 'services/history_service.dart';
@@ -147,6 +148,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final List<_BatchPreviewItem> _previewQueue = [];
   int _selectedPreviewIndex = 0;
+  bool _isLivePlaying = false;
 
   UnpackedLivePhoto? get _currentPhoto =>
       _previewQueue.isNotEmpty &&
@@ -1078,9 +1080,59 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _sendToDevice() async {
+  Future<void> _sendPackToSpecificDevice(DiscoveredDevice target) async {
     final photo = _currentPhoto;
     if (photo == null) return;
+
+    setState(() {
+      _isLoading = true;
+      _statusText = '正在投送至 ${target.name}...';
+    });
+
+    try {
+      final zipBytes = await LivePackService.packToBytes(
+        coverImage: photo.coverImage,
+        motionVideo: photo.motionVideo,
+        originalCoverName: photo.meta.originalCoverName,
+        originalVideoName: photo.meta.originalVideoName,
+        originalCoverPath: photo.meta.originalCoverPath,
+        originalVideoPath: photo.meta.originalVideoPath,
+        sourceModifiedAt: photo.meta.sourceModifiedAt,
+      );
+      final currentName = _previewQueue[_selectedPreviewIndex].name;
+      final success = await LanTransferService.sendToDevice(
+        target: target,
+        fileName: currentName.toLowerCase().endsWith('.livepack')
+            ? currentName
+            : 'anylive_${DateTime.now().millisecondsSinceEpoch}.livepack',
+        fileBytes: zipBytes,
+      );
+      if (!mounted) return;
+      setState(() {
+        _statusText = success
+            ? '✅ 已投送给 ${target.name}'
+            : '❌ 投送失败，请检查网络连接';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            success ? '投送成功！对方设备已收到实况' : '投送失败，请确认对方仍处于同一 Wi-Fi 且保持软件打开',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _statusText = '❌ 投送失败：$e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  Future<void> _sendToDevice() async {
+    if (_currentPhoto == null) return;
 
     setState(() {
       _isLoading = true;
@@ -1100,55 +1152,238 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         isDark: widget.isDarkMode,
         initialManualIp: _lastManualIp,
         onManualIpUsed: (ip) => _lastManualIp = ip,
+        onRequestQrScan: Platform.isIOS
+            ? () async {
+                Navigator.pop(context);
+                await _scanQrAndProcess();
+              }
+            : null,
       ),
     );
 
     if (selectedDevice == null || !mounted) return;
+    await _sendPackToSpecificDevice(selectedDevice);
+  }
 
-    setState(() {
-      _isLoading = true;
-      _statusText = '正在投送至 ${selectedDevice.name}...';
-    });
+  /// 展示本机收件二维码，或当前实况的分享取图二维码
+  Future<void> _showQrShareOrReceiveDialog() async {
+    final ip = _receiverIp ?? await LanTransferService.getLocalIp();
+    if (!mounted) return;
+
+    if (ip == null || ip.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('当前未检测到局域网 Wi-Fi IP，请先连接同一 Wi-Fi')),
+      );
+      return;
+    }
+
+    final photo = _currentPhoto;
+    String? shareUrl;
+    String? shareFileName;
+
+    if (photo != null) {
+      setState(() {
+        _isLoading = true;
+        _statusText = '正在生成实况分享二维码...';
+      });
+      try {
+        final packBytes = await LivePackService.packToBytes(
+          coverImage: photo.coverImage,
+          motionVideo: photo.motionVideo,
+          originalCoverName: photo.meta.originalCoverName,
+          originalVideoName: photo.meta.originalVideoName,
+          originalCoverPath: photo.meta.originalCoverPath,
+          originalVideoPath: photo.meta.originalVideoPath,
+          sourceModifiedAt: photo.meta.sourceModifiedAt,
+        );
+        final htmlBytes = await HtmlExportService.buildHtmlBytes(photo);
+        shareFileName = _previewQueue[_selectedPreviewIndex].name;
+        shareUrl = LanTransferService.registerSharedPack(
+          ip: ip,
+          fileName: shareFileName,
+          packBytes: packBytes,
+          htmlBytes: htmlBytes,
+        );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('生成二维码失败：$e')),
+          );
+        }
+      } finally {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _statusText = '准备就绪 · 随时互传';
+          });
+        }
+      }
+    }
+
+    if (!mounted) return;
+    final receivePayload = LanTransferService.buildReceiveQrPayload(
+      ip: ip,
+      deviceName: _settings.deviceName,
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        int tab = shareUrl != null ? 0 : 1; // 0: 分享当前实况, 1: 本机收件码
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final qrData = (tab == 0 && shareUrl != null)
+                ? shareUrl
+                : receivePayload;
+            final isShare = tab == 0 && shareUrl != null;
+
+            return AlertDialog(
+              title: Text(isShare ? '扫码接收当前实况' : '本机收件二维码'),
+              content: SizedBox(
+                width: 300,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (shareUrl != null) ...[
+                      SegmentedButton<int>(
+                        segments: const [
+                          ButtonSegment(value: 0, label: Text('分享当前实况')),
+                          ButtonSegment(value: 1, label: Text('本机收件码')),
+                        ],
+                        selected: {tab},
+                        onSelectionChanged: (sel) {
+                          setModalState(() => tab = sel.first);
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: QrImageView(
+                        data: qrData,
+                        version: QrVersions.auto,
+                        size: 210,
+                        backgroundColor: Colors.white,
+                        padding: const EdgeInsets.all(12),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      isShare
+                          ? '用另一台手机打开 AnyLive「扫一扫」可直接无损收进软件；\n用微信或系统相机扫码也可直接预览与下载。'
+                          : '设备：${_settings.deviceName} ($ip)\n用另一台手机的 AnyLive「扫一扫」即可直接向本机投送文件。',
+                      style: const TextStyle(fontSize: 12),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (Platform.isIOS)
+                  TextButton.icon(
+                    icon: const Icon(Icons.qr_code_scanner, size: 18),
+                    label: const Text('打开扫一扫'),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _scanQrAndProcess();
+                    },
+                  ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('完成'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// iOS 扫一扫二维码并自动执行投送或接收
+  Future<void> _scanQrAndProcess() async {
+    if (!Platform.isIOS) {
+      await _showQrShareOrReceiveDialog();
+      return;
+    }
 
     try {
-      final zipBytes = await LivePackService.packToBytes(
-        coverImage: photo.coverImage,
-        motionVideo: photo.motionVideo,
-        originalCoverName: photo.meta.originalCoverName,
-        originalVideoName: photo.meta.originalVideoName,
-        originalCoverPath: photo.meta.originalCoverPath,
-        originalVideoPath: photo.meta.originalVideoPath,
-        sourceModifiedAt: photo.meta.sourceModifiedAt,
-      );
-      final currentName = _previewQueue[_selectedPreviewIndex].name;
-      final success = await LanTransferService.sendToDevice(
-        target: selectedDevice,
-        fileName: currentName.toLowerCase().endsWith('.livepack')
-            ? currentName
-            : 'anylive_${DateTime.now().millisecondsSinceEpoch}.livepack',
-        fileBytes: zipBytes,
-      );
-      if (!mounted) return;
-      setState(() {
-        _statusText = success
-            ? '✅ 已投送给 ${selectedDevice.name}'
-            : '❌ 投送失败，请检查网络连接';
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            success ? '投送成功！对方设备已收到实况' : '投送失败，请确认对方仍处于同一 Wi-Fi 且保持软件打开',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      final code = await IosLivePhotoService.scanQrCode();
+      if (code == null || code.trim().isEmpty || !mounted) return;
+
+      final action = LanTransferService.parseQrPayload(code);
+      if (action == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('未识别到有效的 AnyLive 二维码')),
+        );
+        return;
+      }
+
+      switch (action) {
+        case QrSendToDeviceAction(:final device):
+          if (_currentPhoto == null) {
+            // 若当前还没选实况，先选好再自动发给扫到的设备
+            await _createLivePack();
+            if (!mounted || _currentPhoto == null) return;
+          }
+          await _sendPackToSpecificDevice(device);
+        case QrPullPackAction(:final packUrl):
+          setState(() {
+            _isLoading = true;
+            _statusText = '正在通过二维码接收实况...';
+          });
+          final downloaded =
+              await LanTransferService.downloadPackFromUrl(packUrl);
+          if (!mounted) return;
+          if (downloaded == null) {
+            setState(() {
+              _isLoading = false;
+              _statusText = '扫码下载失败，请确认双方在同一 Wi-Fi 下';
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('接收失败：请确认双方连在同一个 Wi-Fi 且对方保持页面打开')),
+            );
+            return;
+          }
+          final unpacked = await LivePackService.unpackBytes(downloaded.bytes);
+          final cachedPath = await HistoryService.saveLivePackCopy(
+            historyDirPath: _historyDirPath,
+            fileName: downloaded.fileName,
+            bytes: downloaded.bytes,
+          );
+          if (!mounted) return;
+          await _addOrUpdateHistory(
+            name: downloaded.fileName,
+            displayPath: cachedPath,
+            openPath: cachedPath,
+          );
+          if (!mounted) return;
+          setState(() {
+            _isLoading = false;
+            _setSinglePreview(
+              _BatchPreviewItem(
+                name: downloaded.fileName,
+                displayPath: cachedPath,
+                openPath: cachedPath,
+                photo: unpacked,
+              ),
+            );
+            _currentNavIndex = 0;
+            _statusText = '扫码接收成功：${downloaded.fileName}';
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('已通过二维码无损接收：${downloaded.fileName}'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _statusText = '❌ 投送失败：$e');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('扫码失败：$e')),
+      );
     }
   }
 
@@ -1186,7 +1421,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         title: const Text('局域网互传状态'),
         content: Text(
           _receiverIp != null
-              ? '当前设备：${_settings.deviceName}\n本机 IP：$_receiverIp\n接收端口：${LanTransferService.httpPort}\n\n同一 Wi-Fi 下，对方打开 AnyLive 点击「雷达投送」即可自动发现本机；若被路由器隔离，也可让对方直接输入上述 IP 进行直连投送。'
+              ? '当前设备：${_settings.deviceName}\n本机 IP：$_receiverIp\n接收端口：${LanTransferService.httpPort}\n\n同一 Wi-Fi 下可自动雷达搜索，或点击下方展示「收件二维码」让对方扫码直连。'
               : '尚未检测到有效 Wi-Fi IP，请确认已连接局域网并授权本地网络权限后点击刷新。',
         ),
         actions: [
@@ -1196,6 +1431,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _startLanReceiver();
             },
             child: const Text('刷新服务'),
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.qr_code_2, size: 18),
+            label: const Text('收件二维码'),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showQrShareOrReceiveDialog();
+            },
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx),
@@ -1261,9 +1504,46 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         actions: [
-          if (isMobile)
+          if (isMobile) ...[
+            if (Platform.isIOS)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GestureDetector(
+                  onTap: _isLoading ? null : _scanQrAndProcess,
+                  child: LiquidGlassBox(
+                    isDark: isDark,
+                    borderRadius: 999,
+                    blur: 20,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.qr_code_scanner,
+                          size: 16,
+                          color: accentColor,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '扫一扫',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? Colors.white
+                                : const Color(0xFF1A1D1F),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             Padding(
-              padding: const EdgeInsets.only(right: 14),
+              padding: const EdgeInsets.only(right: 12),
               child: GestureDetector(
                 onTap: _showNetworkStatusDialog,
                 child: LiquidGlassBox(
@@ -1271,7 +1551,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   borderRadius: 999,
                   blur: 20,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
+                    horizontal: 10,
                     vertical: 6,
                   ),
                   child: Row(
@@ -1300,6 +1580,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
               ),
             ),
+          ],
         ],
       ),
       body: _buildAmbientBackdrop(
@@ -1456,11 +1737,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              _receiverIp != null ? '在线监听中' : '离线',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: titleColor,
+                            Expanded(
+                              child: Text(
+                                _receiverIp != null ? '在线监听中' : '离线',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: titleColor,
+                                ),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: _showQrShareOrReceiveDialog,
+                              child: Icon(
+                                Icons.qr_code_2,
+                                size: 20,
+                                color: accentColor,
                               ),
                             ),
                           ],
@@ -1476,7 +1767,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '本机 IP：${_receiverIp ?? '未获取'}',
+                          '本机 IP：${_receiverIp ?? '未获取'}（点右侧码图标收件）',
                           style: TextStyle(fontSize: 11, color: subColor),
                         ),
                         const SizedBox(height: 4),
@@ -1852,7 +2143,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       blur: 22,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: SizedBox(
-        height: 54,
+        height: 52,
         child: Row(
           children: [
             IconButton(
@@ -1874,7 +2165,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     onTap: () => setState(() => _selectedPreviewIndex = index),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
-                      width: isSelected ? 58 : 48,
+                      width: isSelected ? 56 : 46,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
@@ -1918,6 +2209,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  /// 三段式零遮挡主视图：顶部状态栏 + 中间独立画布 + 底部独立控制坞
   Widget _buildHomeView(bool hasPhoto, bool isDark) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
@@ -1925,163 +2217,269 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ? const Color(0xFFF5B82E)
         : const Color(0xFF235347);
 
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: _isLoading
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircularProgressIndicator(color: accentColor),
-                      const SizedBox(height: 14),
-                      Text(
-                        _statusText,
-                        style: TextStyle(fontSize: 13, color: subColor),
-                      ),
-                    ],
-                  ),
-                )
-              : !hasPhoto
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        LiquidGlassBox(
-                          isDark: isDark,
-                          borderRadius: 999,
-                          blur: 24,
-                          tintColor: accentColor,
-                          tintAlpha: 0.14,
-                          padding: const EdgeInsets.all(28),
-                          child: Icon(
-                            Icons.motion_photos_on,
-                            size: 76,
-                            color: accentColor,
-                          ),
-                        ),
-                        const SizedBox(height: 22),
-                        Text(
-                          'AnyLive 跨设备实况相册',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: titleColor,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _statusText,
-                          style: TextStyle(fontSize: 13, color: subColor),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 26),
-                        LiquidGlassButton(
-                          isDark: isDark,
-                          tintColor: accentColor,
-                          foregroundColor: isDark
-                              ? const Color(0xFFFFE082)
-                              : const Color(0xFF14382F),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 14,
-                          ),
-                          icon: Icons.add_photo_alternate,
-                          label: Platform.isIOS ? '从相册多选导入实况' : '制作/批量制作实况',
-                          onPressed: _isLoading ? null : _createLivePack,
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : LivePhotoViewer(photo: _currentPhoto!),
+    if (_isLoading) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: accentColor),
+            const SizedBox(height: 14),
+            Text(
+              _statusText,
+              style: TextStyle(fontSize: 13, color: subColor),
+            ),
+          ],
         ),
-        if (hasPhoto)
-          Positioned(
-            left: 14,
-            right: 14,
-            bottom: 12,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+      );
+    }
+
+    if (!hasPhoto) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LiquidGlassBox(
+                isDark: isDark,
+                borderRadius: 999,
+                blur: 24,
+                tintColor: accentColor,
+                tintAlpha: 0.14,
+                padding: const EdgeInsets.all(28),
+                child: Icon(
+                  Icons.motion_photos_on,
+                  size: 76,
+                  color: accentColor,
+                ),
+              ),
+              const SizedBox(height: 22),
+              Text(
+                'AnyLive 跨设备实况相册',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: titleColor,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _statusText,
+                style: TextStyle(fontSize: 13, color: subColor),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 26),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.center,
+                children: [
+                  LiquidGlassButton(
+                    isDark: isDark,
+                    tintColor: accentColor,
+                    foregroundColor: isDark
+                        ? const Color(0xFFFFE082)
+                        : const Color(0xFF14382F),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 14,
+                    ),
+                    icon: Icons.add_photo_alternate,
+                    label: Platform.isIOS ? '从相册多选导入' : '制作/批量制作实况',
+                    onPressed: _createLivePack,
+                  ),
+                  LiquidGlassButton(
+                    isDark: isDark,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
+                    icon: Platform.isIOS ? Icons.qr_code_scanner : Icons.qr_code_2,
+                    label: Platform.isIOS ? '扫码收/传实况' : '本机收件二维码',
+                    onPressed: Platform.isIOS
+                        ? _scanQrAndProcess
+                        : _showQrShareOrReceiveDialog,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final currentName = _previewQueue.isNotEmpty &&
+            _selectedPreviewIndex < _previewQueue.length
+        ? _previewQueue[_selectedPreviewIndex].name
+        : '';
+
+    return Column(
+      children: [
+        // 1. 顶部独立信息栏（完全在图片区域外）
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+          child: Row(
+            children: [
+              LiquidGlassBox(
+                isDark: isDark,
+                borderRadius: 999,
+                blur: 18,
+                tintColor: _isLivePlaying ? const Color(0xFFF5B82E) : null,
+                tintAlpha: _isLivePlaying ? 0.30 : 0.10,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_previewQueue.length > 1) ...[
-                      LiquidGlassBox(
-                        isDark: true,
-                        borderRadius: 999,
-                        blur: 18,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        child: Text(
-                          '${_selectedPreviewIndex + 1} / ${_previewQueue.length}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                    ],
-                    GestureDetector(
-                      onTap: _isLoading ? null : _showCurrentPhotoInfo,
-                      child: LiquidGlassBox(
-                        isDark: true,
-                        borderRadius: 999,
-                        blur: 20,
-                        padding: const EdgeInsets.all(10),
-                        child: const Icon(
-                          Icons.info_outline,
-                          size: 18,
-                          color: Colors.white,
-                        ),
-                      ),
+                    Icon(
+                      Icons.motion_photos_on,
+                      size: 15,
+                      color: _isLivePlaying ? accentColor : titleColor,
                     ),
-                    const SizedBox(width: 8),
-                    LiquidGlassButton(
-                      isDark: true,
-                      tintColor: const Color(0xFFF5B82E),
-                      foregroundColor: const Color(0xFFFFE8A3),
-                      icon: Icons.radar,
-                      iconSize: 16,
-                      fontSize: 13,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 11,
+                    const SizedBox(width: 5),
+                    Text(
+                      _isLivePlaying ? '正在播放' : '实况 LIVE · 点击或长按',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _isLivePlaying ? accentColor : titleColor,
                       ),
-                      label: '雷达投送',
-                      onPressed: _isLoading ? null : _sendToDevice,
-                    ),
-                    const SizedBox(width: 8),
-                    LiquidGlassButton(
-                      isDark: true,
-                      foregroundColor: Colors.white,
-                      icon: Icons.language,
-                      iconSize: 16,
-                      fontSize: 13,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 11,
-                      ),
-                      label: '导出网页',
-                      onPressed: _isLoading ? null : _exportHtml,
                     ),
                   ],
                 ),
-                if (_previewQueue.length > 1) ...[
-                  const SizedBox(height: 10),
-                  _buildPreviewThumbnailBar(),
-                ],
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  currentName,
+                  style: TextStyle(fontSize: 12, color: subColor),
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_previewQueue.length > 1) ...[
+                const SizedBox(width: 8),
+                LiquidGlassBox(
+                  isDark: isDark,
+                  borderRadius: 999,
+                  blur: 18,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  child: Text(
+                    '${_selectedPreviewIndex + 1}/${_previewQueue.length}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: titleColor,
+                    ),
+                  ),
+                ),
               ],
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: _showCurrentPhotoInfo,
+                child: LiquidGlassBox(
+                  isDark: isDark,
+                  borderRadius: 999,
+                  blur: 18,
+                  padding: const EdgeInsets.all(7),
+                  child: Icon(
+                    Icons.info_outline,
+                    size: 17,
+                    color: titleColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // 2. 中间独立画布（任何比例图片都能完整展示，0遮挡）
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: LivePhotoViewer(
+                photo: _currentPhoto!,
+                showBadge: false,
+                onPlayingChanged: (playing) {
+                  if (mounted && _isLivePlaying != playing) {
+                    setState(() => _isLivePlaying = playing);
+                  }
+                },
+              ),
             ),
           ),
+        ),
+
+        // 3. 底部独立液态玻璃操控坞（在图片下方，不压住任何画面）
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  LiquidGlassButton(
+                    isDark: isDark,
+                    tintColor: accentColor,
+                    foregroundColor: isDark
+                        ? const Color(0xFFFFE8A3)
+                        : const Color(0xFF14382F),
+                    icon: Icons.radar,
+                    iconSize: 16,
+                    fontSize: 13,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    label: '雷达投送',
+                    onPressed: _sendToDevice,
+                  ),
+                  LiquidGlassButton(
+                    isDark: isDark,
+                    foregroundColor: titleColor,
+                    icon: Icons.qr_code_2,
+                    iconSize: 16,
+                    fontSize: 13,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    label: '扫码互传',
+                    onPressed: _showQrShareOrReceiveDialog,
+                  ),
+                  LiquidGlassButton(
+                    isDark: isDark,
+                    foregroundColor: titleColor,
+                    icon: Icons.language,
+                    iconSize: 16,
+                    fontSize: 13,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    label: '导出网页',
+                    onPressed: _exportHtml,
+                  ),
+                ],
+              ),
+              if (_previewQueue.length > 1) ...[
+                const SizedBox(height: 8),
+                _buildPreviewThumbnailBar(),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -2155,12 +2553,14 @@ class _LanTransferSheet extends StatefulWidget {
   final bool isDark;
   final String initialManualIp;
   final ValueChanged<String> onManualIpUsed;
+  final Future<void> Function()? onRequestQrScan;
 
   const _LanTransferSheet({
     required this.initialDevices,
     required this.isDark,
     required this.initialManualIp,
     required this.onManualIpUsed,
+    this.onRequestQrScan,
   });
 
   @override
@@ -2259,7 +2659,7 @@ class _LanTransferSheetState extends State<_LanTransferSheet> {
           blur: 28,
           padding: const EdgeInsets.all(22),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 500),
+            constraints: const BoxConstraints(maxHeight: 520),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2275,6 +2675,12 @@ class _LanTransferSheetState extends State<_LanTransferSheet> {
                         ),
                       ),
                     ),
+                    if (widget.onRequestQrScan != null)
+                      TextButton.icon(
+                        onPressed: widget.onRequestQrScan,
+                        icon: const Icon(Icons.qr_code_scanner, size: 18),
+                        label: const Text('扫码'),
+                      ),
                     TextButton.icon(
                       onPressed: _isScanning ? null : _rescan,
                       icon: _isScanning
@@ -2284,7 +2690,7 @@ class _LanTransferSheetState extends State<_LanTransferSheet> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.refresh, size: 18),
-                      label: Text(_isScanning ? '扫描中' : '重新扫描'),
+                      label: Text(_isScanning ? '扫描中' : '刷新'),
                     ),
                   ],
                 ),
@@ -2300,7 +2706,7 @@ class _LanTransferSheetState extends State<_LanTransferSheet> {
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(
-                      '雷达暂未搜到设备。请确认双方连在同一个 Wi-Fi 且都打开了 AnyLive；如果路由器限制广播，可直接在下方输入对方 IP 直连。',
+                      '雷达暂未搜到设备。请确认双方连在同一个 Wi-Fi 且都打开了 AnyLive；也可点击右上角「扫码」或在下方输入对方 IP 直连。',
                       style: TextStyle(fontSize: 12, color: subColor),
                     ),
                   )
