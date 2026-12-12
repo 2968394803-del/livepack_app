@@ -151,6 +151,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final PageController _pageController;
   late final ScrollController _thumbnailScrollController;
   bool _isLivePlaying = false;
+  bool _isPhotoZoomed = false;
 
   UnpackedLivePhoto? get _currentPhoto =>
       _previewQueue.isNotEmpty &&
@@ -2410,7 +2411,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               borderRadius: BorderRadius.circular(18),
               child: PageView.builder(
                 controller: _pageController,
-                physics: const BouncingScrollPhysics(),
+                physics: _isPhotoZoomed
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(),
                 itemCount: _previewQueue.length,
                 onPageChanged: (idx) {
                   setState(() => _selectedPreviewIndex = idx);
@@ -2430,6 +2433,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     onPlayingChanged: (playing) {
                       if (mounted && _isLivePlaying != playing && index == _selectedPreviewIndex) {
                         setState(() => _isLivePlaying = playing);
+                      }
+                    },
+                    onZoomChanged: (zoomed) {
+                      if (mounted && _isPhotoZoomed != zoomed && index == _selectedPreviewIndex) {
+                        setState(() => _isPhotoZoomed = zoomed);
                       }
                     },
                   );

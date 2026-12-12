@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+﻿import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/livepack_model.dart';
@@ -8,27 +8,51 @@ class LivePhotoViewer extends StatefulWidget {
   final UnpackedLivePhoto photo;
   final bool showBadge;
   final ValueChanged<bool>? onPlayingChanged;
+  final ValueChanged<bool>? onZoomChanged;
 
   const LivePhotoViewer({
     super.key,
     required this.photo,
     this.showBadge = true,
     this.onPlayingChanged,
+    this.onZoomChanged,
   });
 
   @override
   State<LivePhotoViewer> createState() => _LivePhotoViewerState();
 }
 
-class _LivePhotoViewerState extends State<LivePhotoViewer> {
+class _LivePhotoViewerState extends State<LivePhotoViewer>
+    with SingleTickerProviderStateMixin {
   VideoPlayerController? _controller;
   bool _isPlaying = false;
   bool _isReady = false;
+
+  final TransformationController _transController = TransformationController();
+  late AnimationController _animController;
+  Animation<Matrix4>? _zoomAnimation;
+  TapDownDetails? _doubleTapDetails;
 
   @override
   void initState() {
     super.initState();
     _initVideo();
+    _animController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..addListener(() {
+        if (_zoomAnimation != null) {
+          _transController.value = _zoomAnimation!.value;
+        }
+      });
+
+    _transController.addListener(_onTransformChanged);
+  }
+
+  void _onTransformChanged() {
+    final scale = _transController.value.getMaxScaleOnAxis();
+    final isZoomed = scale > 1.05;
+    widget.onZoomChanged?.call(isZoomed);
   }
 
   Future<void> _initVideo() async {
@@ -85,7 +109,42 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.photo.motionVideo.path != widget.photo.motionVideo.path ||
         oldWidget.photo.coverImage.path != widget.photo.coverImage.path) {
+      _resetZoom(animated: false);
       _initVideo();
+    }
+  }
+
+  void _resetZoom({bool animated = true}) {
+    if (_transController.value.isIdentity()) return;
+    if (!animated) {
+      _transController.value = Matrix4.identity();
+      return;
+    }
+    _zoomAnimation = Matrix4Tween(
+      begin: _transController.value,
+      end: Matrix4.identity(),
+    ).animate(CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic));
+    _animController.forward(from: 0);
+  }
+
+  void _handleDoubleTap() {
+    final scale = _transController.value.getMaxScaleOnAxis();
+    if (scale > 1.2) {
+      _resetZoom(animated: true);
+    } else {
+      final position = _doubleTapDetails?.localPosition ?? Offset.zero;
+      const targetScale = 2.6;
+      final x = -position.dx * (targetScale - 1);
+      final y = -position.dy * (targetScale - 1);
+      final zoomedMatrix = Matrix4.identity()
+        ..setTranslationRaw(x, y, 0)
+        ..scaleByDouble(targetScale, targetScale, 1.0, 1.0);
+
+      _zoomAnimation = Matrix4Tween(
+        begin: _transController.value,
+        end: zoomedMatrix,
+      ).animate(CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic));
+      _animController.forward(from: 0);
     }
   }
 
@@ -116,6 +175,9 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
 
   @override
   void dispose() {
+    _transController.removeListener(_onTransformChanged);
+    _transController.dispose();
+    _animController.dispose();
     _controller?.removeListener(_onVideoTick);
     _controller?.dispose();
     _controller = null;
@@ -125,46 +187,59 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
+
     return GestureDetector(
+      onDoubleTapDown: (details) => _doubleTapDetails = details,
+      onDoubleTap: _handleDoubleTap,
       onLongPressStart: (_) => _startLive(),
       onLongPressEnd: (_) => _stopLive(),
       onLongPressCancel: _stopLive,
-      onTap: () => _isPlaying ? _stopLive() : _startLive(),
       child: Container(
         color: Colors.black,
         child: Stack(
           alignment: Alignment.center,
           children: [
-            // 底层：静态原图，严格以 contain 撑满可用画幅
             Positioned.fill(
-              child: FittedBox(
-                fit: BoxFit.contain,
-                child: Image.file(widget.photo.coverImage),
-              ),
-            ),
-
-            // 顶层：动态视频，以完全相同的 FittedBox 算法对齐，像素级 100% 重合
-            if (_isReady && controller != null && controller.value.isInitialized)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: AnimatedOpacity(
-                    opacity: _isPlaying ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 140),
-                    child: FittedBox(
+              child: InteractiveViewer(
+                transformationController: _transController,
+                minScale: 1.0,
+                maxScale: 4.5,
+                panEnabled: true,
+                scaleEnabled: true,
+                clipBehavior: Clip.none,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // 底层静态原画
+                    FittedBox(
                       fit: BoxFit.contain,
-                      child: SizedBox(
-                        width: controller.value.size.width > 0
-                            ? controller.value.size.width
-                            : 1080,
-                        height: controller.value.size.height > 0
-                            ? controller.value.size.height
-                            : 1920,
-                        child: VideoPlayer(controller),
-                      ),
+                      child: Image.file(widget.photo.coverImage),
                     ),
-                  ),
+
+                    // 顶层动态视频，100% 同步放大位置与倍率
+                    if (_isReady && controller != null && controller.value.isInitialized)
+                      IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity: _isPlaying ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 140),
+                          child: FittedBox(
+                            fit: BoxFit.contain,
+                            child: SizedBox(
+                              width: controller.value.size.width > 0
+                                  ? controller.value.size.width
+                                  : 1080,
+                              height: controller.value.size.height > 0
+                                  ? controller.value.size.height
+                                  : 1920,
+                              child: VideoPlayer(controller),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
+            ),
 
             if (widget.showBadge)
               Positioned(
@@ -211,3 +286,5 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
     );
   }
 }
+
+
