@@ -135,26 +135,37 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
         child: Stack(
           alignment: Alignment.center,
           children: [
+            // 底层：静态原图，严格以 contain 撑满可用画幅
             Positioned.fill(
-              child: Image.file(widget.photo.coverImage, fit: BoxFit.contain),
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: Image.file(widget.photo.coverImage),
+              ),
             ),
-            if (_isReady && controller != null)
+
+            // 顶层：动态视频，以完全相同的 FittedBox 算法对齐，像素级 100% 重合
+            if (_isReady && controller != null && controller.value.isInitialized)
               Positioned.fill(
                 child: IgnorePointer(
                   child: AnimatedOpacity(
                     opacity: _isPlaying ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    child: Center(
-                      child: AspectRatio(
-                        aspectRatio: controller.value.aspectRatio > 0
-                            ? controller.value.aspectRatio
-                            : 16 / 9,
+                    duration: const Duration(milliseconds: 140),
+                    child: FittedBox(
+                      fit: BoxFit.contain,
+                      child: SizedBox(
+                        width: controller.value.size.width > 0
+                            ? controller.value.size.width
+                            : 1080,
+                        height: controller.value.size.height > 0
+                            ? controller.value.size.height
+                            : 1920,
                         child: VideoPlayer(controller),
                       ),
                     ),
                   ),
                 ),
               ),
+
             if (widget.showBadge)
               Positioned(
                 top: 16,

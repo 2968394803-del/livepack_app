@@ -148,6 +148,8 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final List<_BatchPreviewItem> _previewQueue = [];
   int _selectedPreviewIndex = 0;
+  late final PageController _pageController;
+  late final ScrollController _thumbnailScrollController;
   bool _isLivePlaying = false;
 
   UnpackedLivePhoto? get _currentPhoto =>
@@ -171,6 +173,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _pageController = PageController(initialPage: _selectedPreviewIndex);
+    _thumbnailScrollController = ScrollController();
 
     _settings = widget.initialSettings;
     _historyDirPath = widget.initialHistoryDir;
@@ -200,6 +204,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pageController.dispose();
+    _thumbnailScrollController.dispose();
     LanTransferService.stopReceiver();
     super.dispose();
   }
@@ -221,6 +227,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (existingIdx != -1) {
       _previewQueue[existingIdx] = item;
       _selectedPreviewIndex = existingIdx;
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(existingIdx);
+      }
     } else {
       _previewQueue.insert(0, item);
       _selectedPreviewIndex = 0;
@@ -2134,11 +2143,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               icon: const Icon(Icons.chevron_left, color: Colors.white, size: 20),
               tooltip: '上一张',
               onPressed: _selectedPreviewIndex > 0
-                  ? () => setState(() => _selectedPreviewIndex--)
+                  ? () {
+                      final next = _selectedPreviewIndex - 1;
+                      setState(() => _selectedPreviewIndex = next);
+                      if (_pageController.hasClients) {
+                        _pageController.animateToPage(
+                          next,
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    }
                   : null,
             ),
             Expanded(
               child: ListView.separated(
+                controller: _thumbnailScrollController,
                 scrollDirection: Axis.horizontal,
                 itemCount: _previewQueue.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 6),
@@ -2146,7 +2166,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   final item = _previewQueue[index];
                   final isSelected = index == _selectedPreviewIndex;
                   return GestureDetector(
-                    onTap: () => setState(() => _selectedPreviewIndex = index),
+                    onTap: () {
+                      setState(() => _selectedPreviewIndex = index);
+                      if (_pageController.hasClients) {
+                        _pageController.animateToPage(
+                          index,
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    },
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       width: isSelected ? 50 : 40,
@@ -2184,7 +2213,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               icon: const Icon(Icons.chevron_right, color: Colors.white, size: 20),
               tooltip: '下一张',
               onPressed: _selectedPreviewIndex < _previewQueue.length - 1
-                  ? () => setState(() => _selectedPreviewIndex++)
+                  ? () {
+                      final next = _selectedPreviewIndex + 1;
+                      setState(() => _selectedPreviewIndex = next);
+                      if (_pageController.hasClients) {
+                        _pageController.animateToPage(
+                          next,
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    }
                   : null,
             ),
           ],
@@ -2369,13 +2408,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(18),
-              child: LivePhotoViewer(
-                photo: _currentPhoto!,
-                showBadge: false,
-                onPlayingChanged: (playing) {
-                  if (mounted && _isLivePlaying != playing) {
-                    setState(() => _isLivePlaying = playing);
+              child: PageView.builder(
+                controller: _pageController,
+                physics: const BouncingScrollPhysics(),
+                itemCount: _previewQueue.length,
+                onPageChanged: (idx) {
+                  setState(() => _selectedPreviewIndex = idx);
+                  if (_thumbnailScrollController.hasClients) {
+                    final target = (idx * 56.0) - 100.0;
+                    _thumbnailScrollController.animateTo(
+                      target.clamp(0.0, _thumbnailScrollController.position.maxScrollExtent),
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                    );
                   }
+                },
+                itemBuilder: (context, index) {
+                  return LivePhotoViewer(
+                    photo: _previewQueue[index].photo,
+                    showBadge: false,
+                    onPlayingChanged: (playing) {
+                      if (mounted && _isLivePlaying != playing && index == _selectedPreviewIndex) {
+                        setState(() => _isLivePlaying = playing);
+                      }
+                    },
+                  );
                 },
               ),
             ),
