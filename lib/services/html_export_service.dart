@@ -3,12 +3,37 @@ import 'dart:typed_data';
 import '../models/livepack_model.dart';
 
 class HtmlExportService {
-  static Future<Uint8List> buildHtmlBytes(UnpackedLivePhoto photo) async {
-    final jpgBytes = await photo.coverImage.readAsBytes();
-    final mp4Bytes = await photo.motionVideo.readAsBytes();
+  static String _imageMime(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
 
-    final jpgBase64 = base64Encode(jpgBytes);
-    final mp4Base64 = base64Encode(mp4Bytes);
+  static String _videoMime(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.mov')) return 'video/quicktime';
+    return 'video/mp4';
+  }
+
+  static String _ext(String path, String fallback) {
+    final dot = path.lastIndexOf('.');
+    if (dot != -1 && dot < path.length - 1) {
+      return path.substring(dot).toLowerCase();
+    }
+    return fallback;
+  }
+
+  static Future<Uint8List> buildHtmlBytes(UnpackedLivePhoto photo) async {
+    final imgBytes = await photo.coverImage.readAsBytes();
+    final vidBytes = await photo.motionVideo.readAsBytes();
+
+    final imgBase64 = base64Encode(imgBytes);
+    final vidBase64 = base64Encode(vidBytes);
+    final imgMime = _imageMime(photo.coverImage.path);
+    final vidMime = _videoMime(photo.motionVideo.path);
+    final imgExt = _ext(photo.coverImage.path, '.jpg');
+    final vidExt = _ext(photo.motionVideo.path, '.mp4');
 
     final html = '''<!DOCTYPE html>
 <html lang="zh-CN">
@@ -119,20 +144,20 @@ class HtmlExportService {
 </head>
 <body>
   <div class="card" id="liveCard">
-    <img class="cover" id="coverImg" src="data:image/jpeg;base64,$jpgBase64" alt="AnyLive Photo" />
+    <img class="cover" id="coverImg" src="data:$imgMime;base64,$imgBase64" alt="AnyLive Photo" />
     <video class="motion" id="motionVid" playsinline webkit-playsinline preload="auto"
-           src="data:video/mp4;base64,$mp4Base64"></video>
+           src="data:$vidMime;base64,$vidBase64"></video>
     <div class="badge" id="badge">
       <span class="dot"></span>
-      <span id="badgeText">LIVE 点击或长按播放</span>
+      <span id="badgeText">LIVE 点击播放</span>
     </div>
   </div>
 
   <div class="toolbar">
-    <a class="btn" href="data:image/jpeg;base64,$jpgBase64" download="anylive_cover.jpg">保存高清封面图</a>
-    <a class="btn" href="data:video/mp4;base64,$mp4Base64" download="anylive_video.mp4">保存实况视频 (发朋友圈)</a>
+    <a class="btn" href="data:$imgMime;base64,$imgBase64" download="anylive_cover$imgExt">保存原画封面图</a>
+    <a class="btn" href="data:$vidMime;base64,$vidBase64" download="anylive_video$vidExt">保存实况视频</a>
   </div>
-  <div class="tip">AnyLive · 跨设备实况导出 · 无需安装软件即可播放</div>
+  <div class="tip">AnyLive · 无损跨设备实况导出 · 无需安装软件即可播放</div>
 
   <script>
     const card = document.getElementById('liveCard');
@@ -163,7 +188,7 @@ class HtmlExportService {
     function stopLive() {
       isPlaying = false;
       card.classList.remove('playing');
-      badgeText.textContent = 'LIVE 点击或长按播放';
+      badgeText.textContent = 'LIVE 点击播放';
       vid.pause();
       vid.currentTime = 0;
     }

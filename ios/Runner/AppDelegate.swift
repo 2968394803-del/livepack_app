@@ -3,6 +3,8 @@ import UIKit
 import Photos
 import PhotosUI
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -18,7 +20,6 @@ import AVFoundation
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
-    // 注册与 Flutter 对接的 MethodChannel 管道
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LivePhotoChannel") {
       let channel = FlutterMethodChannel(
         name: "com.livepack.app/live_photo",
@@ -29,9 +30,12 @@ import AVFoundation
         let helper = LivePhotoPickerHelper()
         self.livePhotoHelper = helper
         channel.setMethodCallHandler { call, result in
-          if call.method == "pickAndConvertLivePhoto" {
-            helper.pickAndConvert(result: result)
-          } else {
+          switch call.method {
+          case "pickAndConvertLivePhoto":
+            helper.pickAndConvert(multiple: false, result: result)
+          case "pickAndConvertLivePhotos":
+            helper.pickAndConvert(multiple: true, result: result)
+          default:
             result(FlutterMethodNotImplemented)
           }
         }
@@ -51,13 +55,24 @@ import AVFoundation
 @available(iOS 14.0, *)
 private class LivePhotoPickerHelper: NSObject, PHPickerViewControllerDelegate {
   private var pendingResult: FlutterResult?
+  private var isMultipleMode = false
 
-  func pickAndConvert(result: @escaping FlutterResult) {
+  private enum LivePhotoError: LocalizedError {
+    case message(String)
+    var errorDescription: String? {
+      switch self {
+      case .message(let text): return text
+      }
+    }
+  }
+
+  func pickAndConvert(multiple: Bool, result: @escaping FlutterResult) {
     if pendingResult != nil {
-      result(FlutterError(code: "BUSY", message: "正在处理上一张实况照片", details: nil))
+      result(FlutterError(code: "BUSY", message: "正在处理上一批实况照片", details: nil))
       return
     }
     pendingResult = result
+    isMultipleMode = multiple
 
     DispatchQueue.main.async {
       guard let topVC = self.topViewController() else {
@@ -66,8 +81,8 @@ private class LivePhotoPickerHelper: NSObject, PHPickerViewControllerDelegate {
       }
 
       var config = PHPickerConfiguration()
-      config.filter = .livePhotos // 只显示系统相册里的“实况照片”
-      config.selectionLimit = 1
+      config.filter = .livePhotos
+      config.selectionLimit = multiple ? 0 : 1
 
       let picker = PHPickerViewController(configuration: config)
       picker.delegate = self
@@ -78,31 +93,104 @@ private class LivePhotoPickerHelper: NSObject, PHPickerViewControllerDelegate {
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
 
-    guard let itemProvider = results.first?.itemProvider else {
-      finishSuccess(nil) // 用户取消选择
+    if results.isEmpty {
+      finishSuccess(isMultipleMode ? [] : nil)
       return
     }
 
+    processResultsSequentially(
+      results: results,
+      index: 0,
+      collected: [],
+      lastError: nil
+    )
+  }
+
+  private func processResultsSequentially(
+    results: [PHPickerResult],
+    index: Int,
+    collected: [[String: String]],
+    lastError: Error?
+  ) {
+    if index >= results.count {
+      if isMultipleMode {
+        if collected.isEmpty, let err = lastError {
+          finishWithError(code: "LOAD_FAILED", message: err.localizedDescription)
+        } else {
+          finishSuccess(collected)
+        }
+      } else {
+        if let first = collected.first {
+          finishSuccess(first)
+        } else {
+          finishWithError(
+            code: "LOAD_FAILED",
+            message: lastError?.localizedDescription ?? "无法解析实况照片"
+          )
+        }
+      }
+      return
+    }
+
+    let itemProvider = results[index].itemProvider
     guard itemProvider.canLoadObject(ofClass: PHLivePhoto.self) else {
-      finishWithError(code: "NOT_LIVE_PHOTO", message: "所选项目不是有效的实况照片")
+      let err = LivePhotoError.message("所选项目不是有效的实况照片")
+      processResultsSequentially(
+        results: results,
+        index: index + 1,
+        collected: collected,
+        lastError: err
+      )
       return
     }
 
     itemProvider.loadObject(ofClass: PHLivePhoto.self) { [weak self] object, error in
       guard let self = self else { return }
       if let error = error {
-        self.finishWithError(code: "LOAD_FAILED", message: error.localizedDescription)
+        self.processResultsSequentially(
+          results: results,
+          index: index + 1,
+          collected: collected,
+          lastError: error
+        )
         return
       }
       guard let livePhoto = object as? PHLivePhoto else {
-        self.finishWithError(code: "LOAD_FAILED", message: "无法解析实况照片对象")
+        let err = LivePhotoError.message("无法解析实况照片对象")
+        self.processResultsSequentially(
+          results: results,
+          index: index + 1,
+          collected: collected,
+          lastError: err
+        )
         return
       }
-      self.extractAndTranscode(livePhoto: livePhoto)
+
+      let tag = "\(Int(Date().timeIntervalSince1970 * 1000))_\(index)"
+      self.extractLosslessPreservingMetadata(livePhoto: livePhoto, tag: tag) { outcome in
+        var nextCollected = collected
+        var nextErr = lastError
+        switch outcome {
+        case .success(let dict):
+          nextCollected.append(dict)
+        case .failure(let err):
+          nextErr = err
+        }
+        self.processResultsSequentially(
+          results: results,
+          index: index + 1,
+          collected: nextCollected,
+          lastError: nextErr
+        )
+      }
     }
   }
 
-  private func extractAndTranscode(livePhoto: PHLivePhoto) {
+  private func extractLosslessPreservingMetadata(
+    livePhoto: PHLivePhoto,
+    tag: String,
+    completion: @escaping (Result<[String: String], Error>) -> Void
+  ) {
     let resources = PHAssetResource.assetResources(for: livePhoto)
     let photoRes = resources.first(where: { $0.type == .fullSizePhoto })
       ?? resources.first(where: { $0.type == .photo })
@@ -110,12 +198,15 @@ private class LivePhotoPickerHelper: NSObject, PHPickerViewControllerDelegate {
       ?? resources.first(where: { $0.type == .pairedVideo })
 
     guard let photoResource = photoRes, let videoResource = videoRes else {
-      finishWithError(code: "MISSING_RESOURCE", message: "实况照片缺少图片或伴生视频")
+      completion(.failure(LivePhotoError.message("实况照片缺少图片或伴生视频")))
       return
     }
 
+    let originalStem = URL(fileURLWithPath: photoResource.originalFilename)
+      .deletingPathExtension()
+      .lastPathComponent
+
     let tempDir = FileManager.default.temporaryDirectory
-    let tag = "\(Int(Date().timeIntervalSince1970 * 1000))"
     let rawPhotoUrl = tempDir.appendingPathComponent("raw_\(tag).dat")
     let rawVideoUrl = tempDir.appendingPathComponent("raw_\(tag).mov")
     let outJpgUrl = tempDir.appendingPathComponent("cover_\(tag).jpg")
@@ -126,9 +217,8 @@ private class LivePhotoPickerHelper: NSObject, PHPickerViewControllerDelegate {
     }
 
     let options = PHAssetResourceRequestOptions()
-    options.isNetworkAccessAllowed = true // 若原片在 iCloud 中则自动下载
+    options.isNetworkAccessAllowed = true
 
-    // 1. 提取图片并矫正方向后保存为标准 JPG
     PHAssetResourceManager.default().writeData(
       for: photoResource,
       toFile: rawPhotoUrl,
@@ -136,95 +226,111 @@ private class LivePhotoPickerHelper: NSObject, PHPickerViewControllerDelegate {
     ) { [weak self] photoError in
       guard let self = self else { return }
       if let photoError = photoError {
-        self.finishWithError(code: "PHOTO_EXTRACT_ERR", message: photoError.localizedDescription)
+        completion(.failure(photoError))
         return
       }
 
-      guard self.normalizeAndSaveJpeg(from: rawPhotoUrl, to: outJpgUrl) else {
+      guard self.saveJpegPreservingMetadata(from: rawPhotoUrl, to: outJpgUrl) else {
         try? FileManager.default.removeItem(at: rawPhotoUrl)
-        self.finishWithError(code: "JPG_CONVERT_ERR", message: "图片转换为 JPG 失败")
+        completion(.failure(LivePhotoError.message("提取无损封面图片失败")))
         return
       }
       try? FileManager.default.removeItem(at: rawPhotoUrl)
 
-      // 2. 提取伴生 .mov 视频
       PHAssetResourceManager.default().writeData(
         for: videoResource,
         toFile: rawVideoUrl,
         options: options
-      ) { [weak self] videoError in
-        guard let self = self else { return }
+      ) { videoError in
         if let videoError = videoError {
-          self.finishWithError(code: "VIDEO_EXTRACT_ERR", message: videoError.localizedDescription)
+          completion(.failure(videoError))
           return
         }
 
-        // 3. 使用硬件编码器将 HEVC .mov 转为全平台通用的 H.264 .mp4
         let asset = AVURLAsset(url: rawVideoUrl)
+        let isH264 = asset.tracks(withMediaType: .video).contains { track in
+          track.formatDescriptions.contains { desc in
+            let formatDesc = desc as! CMFormatDescription
+            return CMFormatDescriptionGetMediaSubType(formatDesc) == kCMVideoCodecType_H264
+          }
+        }
+
+        let preferredPreset = isH264
+          ? AVAssetExportPresetPassthrough
+          : AVAssetExportPresetHighestQuality
+
         let exporter = AVAssetExportSession(
           asset: asset,
-          presetName: AVAssetExportPreset1920x1080
+          presetName: preferredPreset
         ) ?? AVAssetExportSession(
           asset: asset,
-          presetName: AVAssetExportPresetMediumQuality
+          presetName: AVAssetExportPresetHighestQuality
         )
 
         guard let exportSession = exporter else {
           try? FileManager.default.removeItem(at: rawVideoUrl)
-          self.finishWithError(code: "EXPORT_INIT_ERR", message: "无法创建视频转码器")
+          completion(.failure(LivePhotoError.message("无法创建视频导出器")))
           return
         }
 
         exportSession.outputURL = outMp4Url
         exportSession.outputFileType = .mp4
         exportSession.shouldOptimizeForNetworkUse = true
+        exportSession.metadata = asset.metadata
 
-        exportSession.exportAsynchronously { [weak self] in
+        exportSession.exportAsynchronously {
           try? FileManager.default.removeItem(at: rawVideoUrl)
-          guard let self = self else { return }
 
           switch exportSession.status {
           case .completed:
-            self.finishSuccess([
+            completion(.success([
               "jpgPath": outJpgUrl.path,
               "mp4Path": outMp4Url.path,
-            ])
+              "originalName": originalStem,
+            ]))
           case .failed:
-            self.finishWithError(
-              code: "EXPORT_FAILED",
-              message: exportSession.error?.localizedDescription ?? "视频转码失败"
-            )
+            completion(.failure(
+              exportSession.error ?? LivePhotoError.message("视频导出失败")
+            ))
           case .cancelled:
-            self.finishWithError(code: "EXPORT_CANCELLED", message: "视频转码被取消")
+            completion(.failure(LivePhotoError.message("视频导出被取消")))
           default:
-            self.finishWithError(code: "EXPORT_UNKNOWN", message: "视频转码未知错误")
+            completion(.failure(LivePhotoError.message("视频导出未知错误")))
           }
         }
       }
     }
   }
 
-  /// 将图片方向摆正并输出标准 JPG（防止竖屏实况在 Windows 上横过来）
-  private func normalizeAndSaveJpeg(from rawUrl: URL, to outUrl: URL) -> Bool {
-    guard let image = UIImage(contentsOfFile: rawUrl.path) else { return false }
-    let normalized: UIImage
-    if image.imageOrientation == .up {
-      normalized = image
-    } else {
-      let format = UIGraphicsImageRendererFormat()
-      format.scale = 1.0
-      let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
-      normalized = renderer.image { _ in
-        image.draw(in: CGRect(origin: .zero, size: image.size))
-      }
-    }
-    guard let jpegData = normalized.jpegData(compressionQuality: 0.92) else { return false }
-    do {
-      try jpegData.write(to: outUrl)
-      return true
-    } catch {
+  private func saveJpegPreservingMetadata(from rawUrl: URL, to outUrl: URL) -> Bool {
+    guard let source = CGImageSourceCreateWithURL(rawUrl as CFURL, nil) else {
       return false
     }
+
+    if let sourceType = CGImageSourceGetType(source) as String?,
+       sourceType == UTType.jpeg.identifier {
+      do {
+        try FileManager.default.copyItem(at: rawUrl, to: outUrl)
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    guard let destination = CGImageDestinationCreateWithURL(
+      outUrl as CFURL,
+      UTType.jpeg.identifier as CFString,
+      1,
+      nil
+    ) else {
+      return false
+    }
+
+    let options: [CFString: Any] = [
+      kCGImageDestinationLossyCompressionQuality: 1.0,
+    ]
+    CGImageDestinationAddImageFromSource(destination, source, 0, options as CFDictionary)
+    return CGImageDestinationFinalize(destination)
   }
 
   private func topViewController() -> UIViewController? {

@@ -1,22 +1,25 @@
 import 'dart:io';
+
 import 'package:flutter/services.dart';
 
 class PickedIosLivePhoto {
   final File coverJpg;
   final File motionMp4;
+  final String? originalName;
 
   PickedIosLivePhoto({
     required this.coverJpg,
     required this.motionMp4,
+    this.originalName,
   });
 }
 
 class IosLivePhotoService {
-  // 必须与 iOS Swift 端约定完全一致的管道名称
-  static const MethodChannel _channel =
-      MethodChannel('com.livepack.app/live_photo');
+  static const MethodChannel _channel = MethodChannel(
+    'com.livepack.app/live_photo',
+  );
 
-  /// 唤起 iPhone 原生实况照片选择器，并返回已转码好的 JPG + MP4 文件
+  /// 单选提取（保持兼容）
   static Future<PickedIosLivePhoto?> pickAndConvertLivePhoto() async {
     if (!Platform.isIOS) {
       throw UnsupportedError('当前仅支持在 iPhone 上从系统相册提取实况照片');
@@ -26,7 +29,7 @@ class IosLivePhotoService {
       'pickAndConvertLivePhoto',
     );
 
-    if (result == null) return null; // 用户取消选择
+    if (result == null) return null;
 
     final jpgPath = result['jpgPath'] as String?;
     final mp4Path = result['mp4Path'] as String?;
@@ -37,6 +40,37 @@ class IosLivePhotoService {
     return PickedIosLivePhoto(
       coverJpg: File(jpgPath),
       motionMp4: File(mp4Path),
+      originalName: result['originalName'] as String?,
     );
+  }
+
+  /// 多选批量提取实况照片
+  static Future<List<PickedIosLivePhoto>> pickAndConvertLivePhotos() async {
+    if (!Platform.isIOS) {
+      throw UnsupportedError('当前仅支持在 iPhone 上从系统相册提取实况照片');
+    }
+
+    final rawList = await _channel.invokeListMethod<dynamic>(
+      'pickAndConvertLivePhotos',
+    );
+    if (rawList == null || rawList.isEmpty) return [];
+
+    final picked = <PickedIosLivePhoto>[];
+    for (final item in rawList) {
+      if (item is Map) {
+        final jpgPath = item['jpgPath']?.toString();
+        final mp4Path = item['mp4Path']?.toString();
+        if (jpgPath != null && mp4Path != null) {
+          picked.add(
+            PickedIosLivePhoto(
+              coverJpg: File(jpgPath),
+              motionMp4: File(mp4Path),
+              originalName: item['originalName']?.toString(),
+            ),
+          );
+        }
+      }
+    }
+    return picked;
   }
 }

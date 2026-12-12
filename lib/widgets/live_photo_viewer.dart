@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/livepack_model.dart';
+import 'liquid_glass.dart';
 
 class LivePhotoViewer extends StatefulWidget {
   final UnpackedLivePhoto photo;
@@ -25,17 +26,36 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
 
   Future<void> _initVideo() async {
     final oldController = _controller;
+    oldController?.removeListener(_onVideoTick);
     _controller = null;
-    _isReady = false;
-    _isPlaying = false;
+
+    if (mounted) {
+      setState(() {
+        _isReady = false;
+        _isPlaying = false;
+      });
+    } else {
+      _isReady = false;
+      _isPlaying = false;
+    }
+
     await oldController?.dispose();
 
     final controller = VideoPlayerController.file(widget.photo.motionVideo);
     _controller = controller;
-    await controller.initialize();
-    controller.addListener(_onVideoTick);
-    if (mounted) {
+    try {
+      await controller.initialize();
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      controller.addListener(_onVideoTick);
       setState(() => _isReady = true);
+    } catch (_) {
+      await controller.dispose();
+      if (_controller == controller) {
+        _controller = null;
+      }
     }
   }
 
@@ -45,7 +65,8 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
     final val = controller.value;
     if (val.isInitialized &&
         val.duration > Duration.zero &&
-        val.position >= val.duration &&
+        val.position > Duration.zero &&
+        val.position >= val.duration - const Duration(milliseconds: 80) &&
         !val.isPlaying) {
       _stopLive();
     }
@@ -54,7 +75,8 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
   @override
   void didUpdateWidget(covariant LivePhotoViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.photo.motionVideo.path != widget.photo.motionVideo.path) {
+    if (oldWidget.photo.motionVideo.path != widget.photo.motionVideo.path ||
+        oldWidget.photo.coverImage.path != widget.photo.coverImage.path) {
       _initVideo();
     }
   }
@@ -64,13 +86,18 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
     if (!_isReady || controller == null || _isPlaying) return;
     setState(() => _isPlaying = true);
     await controller.seekTo(Duration.zero);
+    if (!mounted || _controller != controller || !_isPlaying) return;
     await controller.play();
   }
 
   Future<void> _stopLive() async {
     final controller = _controller;
     if (!_isPlaying) return;
-    setState(() => _isPlaying = false);
+    if (mounted) {
+      setState(() => _isPlaying = false);
+    } else {
+      _isPlaying = false;
+    }
     if (controller != null) {
       await controller.pause();
       await controller.seekTo(Duration.zero);
@@ -81,6 +108,7 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
   void dispose() {
     _controller?.removeListener(_onVideoTick);
     _controller?.dispose();
+    _controller = null;
     super.dispose();
   }
 
@@ -90,18 +118,16 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
     return GestureDetector(
       onLongPressStart: (_) => _startLive(),
       onLongPressEnd: (_) => _stopLive(),
+      onLongPressCancel: _stopLive,
       onTap: () => _isPlaying ? _stopLive() : _startLive(),
       child: Container(
         color: Colors.black,
         child: Stack(
           alignment: Alignment.center,
           children: [
-            // 底层：高清静态封面
             Positioned.fill(
               child: Image.file(widget.photo.coverImage, fit: BoxFit.contain),
             ),
-
-            // 顶层：实况视频，平时透明，播放时 200ms 丝滑淡入
             if (_isReady && controller != null)
               Positioned.fill(
                 child: IgnorePointer(
@@ -119,22 +145,18 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
                   ),
                 ),
               ),
-
-            // 左上角仿 iPhone "LIVE" 实况角标
             Positioned(
               top: 16,
               left: 16,
-              child: Container(
+              child: LiquidGlassBox(
+                isDark: true,
+                borderRadius: 999,
+                blur: 18,
+                tintColor: _isPlaying ? const Color(0xFFF5B82E) : null,
+                tintAlpha: _isPlaying ? 0.36 : 0.14,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: _isPlaying
-                      ? Colors.amber.withValues(alpha: 0.9)
-                      : Colors.black54,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.white30),
+                  horizontal: 12,
+                  vertical: 6,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -142,15 +164,19 @@ class _LivePhotoViewerState extends State<LivePhotoViewer> {
                     Icon(
                       Icons.motion_photos_on,
                       size: 16,
-                      color: _isPlaying ? Colors.black : Colors.white,
+                      color: _isPlaying
+                          ? const Color(0xFFFFE082)
+                          : Colors.white,
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 5),
                     Text(
                       _isPlaying ? '正在播放' : '实况 LIVE',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
-                        color: _isPlaying ? Colors.black : Colors.white,
+                        color: _isPlaying
+                            ? const Color(0xFFFFE082)
+                            : Colors.white,
                       ),
                     ),
                   ],

@@ -47,5 +47,20 @@
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>需要访问您的相册以提取实况照片</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AnyLive 需要访问局域网，以便与同一 Wi-Fi 下的电脑或手机互传实况照片。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_anylive._tcp</string>
+		<string>_http._tcp</string>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict><key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 </dict>
 </plist>
