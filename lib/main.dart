@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -13,6 +13,7 @@ import 'services/html_export_service.dart';
 import 'services/ios_live_photo_service.dart';
 import 'services/lan_transfer_service.dart';
 import 'services/livepack_service.dart';
+import 'services/motion_photo_service.dart';
 import 'widgets/floating_pill_nav_bar.dart';
 import 'widgets/liquid_glass.dart';
 import 'widgets/live_photo_viewer.dart';
@@ -148,17 +149,18 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final List<_BatchPreviewItem> _previewQueue = [];
   int _selectedPreviewIndex = 0;
-  late final PageController _pageController;
-  late final ScrollController _thumbnailScrollController;
   bool _isLivePlaying = false;
   bool _isPhotoZoomed = false;
 
+  late final PageController _pageController;
+  late final ScrollController _thumbnailScrollController;
+
   UnpackedLivePhoto? get _currentPhoto =>
       _previewQueue.isNotEmpty &&
-              _selectedPreviewIndex >= 0 &&
-              _selectedPreviewIndex < _previewQueue.length
-          ? _previewQueue[_selectedPreviewIndex].photo
-          : null;
+          _selectedPreviewIndex >= 0 &&
+          _selectedPreviewIndex < _previewQueue.length
+      ? _previewQueue[_selectedPreviewIndex].photo
+      : null;
 
   String _statusText = '准备就绪 · 随时互传';
   bool _isLoading = false;
@@ -234,6 +236,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } else {
       _previewQueue.insert(0, item);
       _selectedPreviewIndex = 0;
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(0);
+      }
     }
   }
 
@@ -308,9 +313,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (selectedUri == null || !mounted) return;
 
     if (!selectedUri.isScheme('file')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('该系统目录不支持直接写入，请选择本地文件夹')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('该系统目录不支持直接写入，请选择本地文件夹')));
       return;
     }
 
@@ -338,9 +342,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('设置失败，该文件夹可能没有写入权限：$e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('设置失败，该文件夹可能没有写入权限：$e')));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -371,9 +374,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('恢复失败：$e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('恢复失败：$e')));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -403,7 +405,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           );
           if (!mounted) return;
 
-          // 核心修复：强制切回首页并展示接收到的实况画面
           setState(() {
             _setSinglePreview(
               _BatchPreviewItem(
@@ -725,9 +726,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         for (int i = 0; i < pickedList.length; i++) {
           final item = pickedList[i];
           final stem =
-              (item.originalName != null && item.originalName!.trim().isNotEmpty)
-                  ? item.originalName!.trim()
-                  : 'anylive_${DateTime.now().millisecondsSinceEpoch}_$i';
+              (item.originalName != null &&
+                  item.originalName!.trim().isNotEmpty)
+              ? item.originalName!.trim()
+              : 'anylive_${DateTime.now().millisecondsSinceEpoch}_$i';
           pairs.add(
             _MediaPair(
               coverFile: item.coverJpg,
@@ -761,9 +763,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final matched = _pairDesktopMedia(images, videos);
         if (matched.isEmpty) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('没有可配对的图片与视频')),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('没有可配对的图片与视频')));
           return;
         }
         pairs.addAll(matched);
@@ -804,7 +805,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final pair = pairs[i];
         if (!mounted) return;
         setState(() {
-          _statusText = '正在无损打包 (${i + 1}/${pairs.length})：${pair.suggestedName}';
+          _statusText =
+              '正在无损打包 (${i + 1}/${pairs.length})：${pair.suggestedName}';
         });
 
         String? modifiedIso;
@@ -833,8 +835,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final fileName = '${pair.suggestedName}.livepack';
         final perItemOverrideDir =
             (isDesktop && _settings.saveNextToSource && !pair.fromIosPhotos)
-                ? pair.coverFile.parent.path
-                : batchDir;
+            ? pair.coverFile.parent.path
+            : batchDir;
 
         final savePath = await _resolveSavePath(
           defaultFileName: fileName,
@@ -902,6 +904,49 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _exportUniversalMotionPhoto() async {
+    final photo = _currentPhoto;
+    if (photo == null) return;
+
+    setState(() {
+      _isLoading = true;
+      _statusText = '正在生成全平台通用动图 (Motion JPG)...';
+    });
+
+    try {
+      final jpgBytes = await MotionPhotoService.buildMotionPhotoJpg(photo);
+      final currentName = _previewQueue[_selectedPreviewIndex].name;
+      final stem = currentName.contains('.')
+          ? currentName.substring(0, currentName.lastIndexOf('.'))
+          : currentName;
+
+      final saved = await _resolveSavePath(
+        defaultFileName: '${stem}_motion.jpg',
+        ext: '.jpg',
+        bytes: jpgBytes,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _statusText = saved == null ? '已取消导出' : '万能动图导出成功！安卓与PC均可直接打开';
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved == null ? '已取消导出' : '万能动图已生成！在安卓相册识别为动态照片，在PC与微信中可直接看图',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _statusText = '导出失败：$e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
   Future<void> _showCurrentPhotoInfo() async {
     final photo = _currentPhoto;
     if (photo == null) return;
@@ -937,10 +982,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     final meta = photo.meta;
     final currentItem =
-        _previewQueue.isNotEmpty &&
-                _selectedPreviewIndex < _previewQueue.length
-            ? _previewQueue[_selectedPreviewIndex]
-            : null;
+        _previewQueue.isNotEmpty && _selectedPreviewIndex < _previewQueue.length
+        ? _previewQueue[_selectedPreviewIndex]
+        : null;
 
     showDialog(
       context: context,
@@ -970,6 +1014,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ],
         ),
         actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.motion_photos_on_outlined, size: 18),
+            label: const Text('导出为安卓/PC万能动图 (.jpg)'),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _exportUniversalMotionPhoto();
+            },
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('关闭'),
@@ -979,7 +1031,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  /// 批量将选中的多张实况发送给目标设备
   Future<void> _sendPacksToDevice(
     DiscoveredDevice target,
     List<_BatchPreviewItem> items,
@@ -1038,7 +1089,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  /// 统一的「扫码互传」综合弹窗（包含：收件二维码、当前实况分享码、多选实况投送）
   Future<void> _handleUniversalTransfer() async {
     final ip = _receiverIp ?? await LanTransferService.getLocalIp();
     if (!mounted) return;
@@ -1085,7 +1135,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        int activeTab = 0; // 0: 我的收件码, 1: 多选发送, 2: 网页分享码
+        int activeTab = 0;
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             final isDark = widget.isDarkMode;
@@ -1141,8 +1191,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ],
                       ),
                       const SizedBox(height: 14),
-
-                      // 顶部模式切换选项卡
                       SegmentedButton<int>(
                         segments: [
                           const ButtonSegment(
@@ -1159,6 +1207,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ),
                             icon: const Icon(Icons.upload, size: 16),
                           ),
+                          if (hasPhotos)
+                            const ButtonSegment(
+                              value: 3,
+                              label: Text('万能动图'),
+                              icon: Icon(Icons.auto_awesome, size: 16),
+                            ),
                           if (singleShareUrl != null)
                             const ButtonSegment(
                               value: 2,
@@ -1172,8 +1226,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         },
                       ),
                       const SizedBox(height: 16),
-
-                      // Tab 0: 本机收件码
                       if (activeTab == 0) ...[
                         ClipRRect(
                           borderRadius: BorderRadius.circular(16),
@@ -1187,19 +1239,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         const SizedBox(height: 10),
                         Text(
                           '让对方用 AnyLive「扫一扫」此码，即可秒传实况至本机\n当前设备：${_settings.deviceName} ($ip)',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
                           textAlign: TextAlign.center,
                         ),
                       ],
-
-                      // Tab 1: 多选实况一键扫码投送
                       if (activeTab == 1) ...[
                         if (!hasPhotos)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 24),
                             child: Text(
                               '当前暂无制作好的实况文件，请先在主页制作或打开实况',
-                              style: TextStyle(fontSize: 13, color: Colors.grey),
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.grey,
+                              ),
                             ),
                           )
                         else ...[
@@ -1230,8 +1286,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   });
                                 },
                                 child: Text(
-                                  selectedIndices.length ==
-                                          _previewQueue.length
+                                  selectedIndices.length == _previewQueue.length
                                       ? '取消全选'
                                       : '全选',
                                 ),
@@ -1245,8 +1300,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               itemCount: _previewQueue.length,
                               itemBuilder: (_, idx) {
                                 final item = _previewQueue[idx];
-                                final checked =
-                                    selectedIndices.contains(idx);
+                                final checked = selectedIndices.contains(idx);
                                 return CheckboxListTile(
                                   dense: true,
                                   value: checked,
@@ -1293,9 +1347,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 .map((i) => _previewQueue[i])
                                                 .toList();
                                             Navigator.pop(ctx);
-                                            _scanQrAndSendSpecificItems(
-                                              toSend,
-                                            );
+                                            _scanQrAndSendSpecificItems(toSend);
                                           },
                                   ),
                                 ),
@@ -1317,18 +1369,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               .toList();
                                           Navigator.pop(ctx);
                                           final devices =
-                                              await LanTransferService
-                                                  .discoverDevices();
+                                              await LanTransferService.discoverDevices();
                                           if (!mounted || devices.isEmpty) {
                                             if (mounted) {
                                               ScaffoldMessenger.of(context)
                                                   .showSnackBar(
-                                                const SnackBar(
-                                                  content: Text(
-                                                    '未发现局域网设备，请直接用手机互相扫码',
-                                                  ),
-                                                ),
-                                              );
+                                                    const SnackBar(
+                                                      content: Text(
+                                                        '未发现局域网设备，请直接用手机互相扫码',
+                                                      ),
+                                                    ),
+                                                  );
                                             }
                                             return;
                                           }
@@ -1343,8 +1394,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ),
                         ],
                       ],
-
-                      // Tab 2: 扫码直接在网页打开
+                      if (activeTab == 3 && hasPhotos) ...[
+                        const SizedBox(height: 14),
+                        const Icon(
+                          Icons.auto_awesome,
+                          color: Color(0xFFF5B82E),
+                          size: 48,
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          '国际标准 Google / 安卓 Motion Photo 格式\n• 安卓手机（小米/华为/OPPO/vivo）保存后相册长按即动\n• Windows/Mac 电脑双击可当普通高清图秒开\n• 微信发原图对方保存后仍可保留实况',
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        LiquidGlassButton(
+                          isDark: isDark,
+                          tintColor: accentColor,
+                          icon: Icons.download_for_offline,
+                          label: '立即导出为单文件动图 (.jpg)',
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _exportUniversalMotionPhoto();
+                          },
+                        ),
+                      ],
                       if (activeTab == 2 && singleShareUrl != null) ...[
                         ClipRRect(
                           borderRadius: BorderRadius.circular(16),
@@ -1373,7 +1447,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  /// 扫描对方收件二维码后，将选定的多份实况直接发给对方
   Future<void> _scanQrAndSendSpecificItems(
     List<_BatchPreviewItem> items,
   ) async {
@@ -1386,20 +1459,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (action is QrSendToDeviceAction) {
         await _sendPacksToDevice(action.device, items);
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('请扫描对方设备展示的「我的收件码」')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('请扫描对方设备展示的「我的收件码」')));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('扫码失败：$e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('扫码失败：$e')));
       }
     }
   }
 
-  /// 扫一扫处理（兼容接收和发送）
   Future<void> _scanQrAndProcess() async {
     if (!Platform.isIOS) {
       await _handleUniversalTransfer();
@@ -1412,9 +1482,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
       final action = LanTransferService.parseQrPayload(code);
       if (action == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未识别到有效的 AnyLive 二维码')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('未识别到有效的 AnyLive 二维码')));
         return;
       }
 
@@ -1432,8 +1501,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             _isLoading = true;
             _statusText = '正在通过二维码接收实况...';
           });
-          final downloaded =
-              await LanTransferService.downloadPackFromUrl(packUrl);
+          final downloaded = await LanTransferService.downloadPackFromUrl(
+            packUrl,
+          );
           if (!mounted) return;
           if (downloaded == null) {
             setState(() {
@@ -1441,9 +1511,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _statusText = '扫码下载失败，请确认双方在同一 Wi-Fi 下';
             });
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('接收失败：请确认双方连在同一个 Wi-Fi 且对方保持页面打开'),
-              ),
+              const SnackBar(content: Text('接收失败：请确认双方连在同一个 Wi-Fi 且对方保持页面打开')),
             );
             return;
           }
@@ -1483,9 +1551,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('扫码失败：$e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('扫码失败：$e')));
     }
   }
 
@@ -1503,16 +1570,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           center: const Alignment(-0.65, -0.75),
           radius: 1.35,
           colors: isDark
-              ? const [
-                  Color(0xFF1D1B17),
-                  Color(0xFF111318),
-                  Color(0xFF0A0B0E),
-                ]
-              : const [
-                  Color(0xFFE3EFEA),
-                  Color(0xFFF1F5F4),
-                  Color(0xFFE7ECEB),
-                ],
+              ? const [Color(0xFF1D1B17), Color(0xFF111318), Color(0xFF0A0B0E)]
+              : const [Color(0xFFE3EFEA), Color(0xFFF1F5F4), Color(0xFFE7ECEB)],
         ),
       ),
       child: child,
@@ -1524,8 +1583,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final hasPhoto = _currentPhoto != null;
     final isDark = widget.isDarkMode;
     final isMobile = Platform.isIOS || Platform.isAndroid;
-    final accentColor =
-        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
+    final accentColor = isDark
+        ? const Color(0xFFF5B82E)
+        : const Color(0xFF235347);
 
     return Scaffold(
       extendBody: isMobile,
@@ -1543,7 +1603,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         actions: [
-          // 右上角全界面唯一的「扫码互传」按钮
           Padding(
             padding: const EdgeInsets.only(right: 14),
             child: GestureDetector(
@@ -1634,7 +1693,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_currentNavIndex == 3) {
       return _buildSettingsView(isDark, isMobile: true);
     }
-    // 留出 84 像素给底部悬浮胶囊栏，画布整体上移，与导航栏彻底 0 遮挡
     return Padding(
       padding: const EdgeInsets.only(bottom: 138),
       child: _buildHomeView(hasPhoto, isDark),
@@ -1644,8 +1702,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _buildDesktopBody(bool hasPhoto, bool isDark) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor =
-        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
+    final accentColor = isDark
+        ? const Color(0xFFF5B82E)
+        : const Color(0xFF235347);
 
     return Row(
       children: [
@@ -1745,11 +1804,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 ),
                               ),
                             ),
-                            Icon(
-                              Icons.qr_code_2,
-                              size: 20,
-                              color: accentColor,
-                            ),
+                            Icon(Icons.qr_code_2, size: 20, color: accentColor),
                           ],
                         ),
                         const SizedBox(height: 6),
@@ -1789,8 +1844,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: _currentNavIndex == 2
                   ? _buildHistoryView(isDark)
                   : (_currentNavIndex == 3
-                      ? _buildSettingsView(isDark)
-                      : _buildHomeView(hasPhoto, isDark)),
+                        ? _buildSettingsView(isDark)
+                        : _buildHomeView(hasPhoto, isDark)),
             ),
           ),
         ),
@@ -1801,8 +1856,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _buildHistoryView(bool isDark, {bool isMobile = false}) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor =
-        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
+    final accentColor = isDark
+        ? const Color(0xFFF5B82E)
+        : const Color(0xFF235347);
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1895,12 +1951,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             end: Alignment.bottomRight,
                             colors: isDark
                                 ? [
-                                    const Color(
-                                      0xFF262933,
-                                    ).withValues(alpha: 0.72),
-                                    const Color(
-                                      0xFF191B22,
-                                    ).withValues(alpha: 0.56),
+                                    const Color(0xFF262933)
+                                        .withValues(alpha: 0.72),
+                                    const Color(0xFF191B22)
+                                        .withValues(alpha: 0.56),
                                   ]
                                 : [
                                     Colors.white.withValues(alpha: 0.86),
@@ -2075,8 +2129,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor =
-        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
+    final accentColor = isDark
+        ? const Color(0xFFF5B82E)
+        : const Color(0xFF235347);
 
     return GestureDetector(
       onTap: onTap,
@@ -2092,9 +2147,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               decoration: BoxDecoration(
                 color: accentColor.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: accentColor.withValues(alpha: 0.25),
-                ),
+                border: Border.all(color: accentColor.withValues(alpha: 0.25)),
               ),
               child: Icon(icon, color: accentColor, size: 24),
             ),
@@ -2121,7 +2174,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ],
               ),
             ),
-            ?trailingAction,
+            if (trailingAction != null) trailingAction,
             Icon(Icons.arrow_forward_ios, size: 15, color: subColor),
           ],
         ),
@@ -2141,7 +2194,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Row(
           children: [
             IconButton(
-              icon: const Icon(Icons.chevron_left, color: Colors.white, size: 20),
+              icon: const Icon(
+                Icons.chevron_left,
+                color: Colors.white,
+                size: 20,
+              ),
               tooltip: '上一张',
               onPressed: _selectedPreviewIndex > 0
                   ? () {
@@ -2211,7 +2268,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
             IconButton(
-              icon: const Icon(Icons.chevron_right, color: Colors.white, size: 20),
+              icon: const Icon(
+                Icons.chevron_right,
+                color: Colors.white,
+                size: 20,
+              ),
               tooltip: '下一张',
               onPressed: _selectedPreviewIndex < _previewQueue.length - 1
                   ? () {
@@ -2233,12 +2294,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  /// 极简纯粹零遮挡主视图：删除了底部多余按钮，整幅画面完整上移，与底部导航栏彻底分离
   Widget _buildHomeView(bool hasPhoto, bool isDark) {
     final titleColor = isDark ? Colors.white : const Color(0xFF1A1D1F);
     final subColor = isDark ? Colors.white60 : const Color(0xFF5A6562);
-    final accentColor =
-        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
+    final accentColor = isDark
+        ? const Color(0xFFF5B82E)
+        : const Color(0xFF235347);
 
     if (_isLoading) {
       return Center(
@@ -2247,10 +2308,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           children: [
             CircularProgressIndicator(color: accentColor),
             const SizedBox(height: 14),
-            Text(
-              _statusText,
-              style: TextStyle(fontSize: 13, color: subColor),
-            ),
+            Text(_statusText, style: TextStyle(fontSize: 13, color: subColor)),
           ],
         ),
       );
@@ -2312,14 +2370,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
     }
 
-    final currentName = _previewQueue.isNotEmpty &&
-            _selectedPreviewIndex < _previewQueue.length
+    final currentName =
+        _previewQueue.isNotEmpty && _selectedPreviewIndex < _previewQueue.length
         ? _previewQueue[_selectedPreviewIndex].name
         : '';
 
     return Column(
       children: [
-        // 顶部信息条：LIVE 状态 + 文件名 + 进度 + ⓘ 信息
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
           child: Row(
@@ -2392,18 +2449,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   borderRadius: 999,
                   blur: 18,
                   padding: const EdgeInsets.all(7),
-                  child: Icon(
-                    Icons.info_outline,
-                    size: 17,
-                    color: titleColor,
-                  ),
+                  child: Icon(Icons.info_outline, size: 17, color: titleColor),
                 ),
               ),
             ],
           ),
         ),
-
-        // 中间独立弹性画布：拥有最大垂直视野，任何比例图片均居中完整展示，绝无遮挡
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -2420,7 +2471,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   if (_thumbnailScrollController.hasClients) {
                     final target = (idx * 56.0) - 100.0;
                     _thumbnailScrollController.animateTo(
-                      target.clamp(0.0, _thumbnailScrollController.position.maxScrollExtent),
+                      target.clamp(
+                        0.0,
+                        _thumbnailScrollController.position.maxScrollExtent,
+                      ),
                       duration: const Duration(milliseconds: 240),
                       curve: Curves.easeOutCubic,
                     );
@@ -2431,12 +2485,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     photo: _previewQueue[index].photo,
                     showBadge: false,
                     onPlayingChanged: (playing) {
-                      if (mounted && _isLivePlaying != playing && index == _selectedPreviewIndex) {
+                      if (mounted &&
+                          _isLivePlaying != playing &&
+                          index == _selectedPreviewIndex) {
                         setState(() => _isLivePlaying = playing);
                       }
                     },
                     onZoomChanged: (zoomed) {
-                      if (mounted && _isPhotoZoomed != zoomed && index == _selectedPreviewIndex) {
+                      if (mounted &&
+                          _isPhotoZoomed != zoomed &&
+                          index == _selectedPreviewIndex) {
                         setState(() => _isPhotoZoomed = zoomed);
                       }
                     },
@@ -2446,8 +2504,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           ),
         ),
-
-        // 仅在有多张实况时展示紧凑缩略图条，完全不占用图片上方空间
         if (_previewQueue.length > 1)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
@@ -2464,8 +2520,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     required VoidCallback onTap,
     required bool isDark,
   }) {
-    final accentColor =
-        isDark ? const Color(0xFFF5B82E) : const Color(0xFF235347);
+    final accentColor = isDark
+        ? const Color(0xFFF5B82E)
+        : const Color(0xFF235347);
     final normalColor = isDark ? Colors.white70 : const Color(0xFF1A1D1F);
 
     return MouseRegion(
